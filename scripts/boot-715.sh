@@ -1,0 +1,24 @@
+#!/bin/zsh
+# NeXTSTEP 3.3 RISC (PA-RISC) on QEMU's HP 715/64 machine.
+# Usage: ./boot-715.sh [cd|disk] [extra qemu args...]   (default: cd)
+# Environment: QEMU=path to the patched qemu-system-hppa, ISO=NEXTSTEP 3.3 RISC CD image,
+#              FW=patched hppa-firmware.img (optional), DISK=hard disk image (default ns33-hppa.img).
+# QEMU monitor commands can be appended to monitor.cmd, e.g.:
+#   echo "screendump $PWD/shot.ppm" >> monitor.cmd
+cd "${0:A:h}"
+BOOT=${1:-cd}; shift 2>/dev/null
+ISO=${ISO:?set ISO to the NEXTSTEP 3.3 RISC CD image}
+QEMU=${QEMU:-qemu-system-hppa}
+# Patched SeaBIOS-hppa firmware (512-byte-aligned boot reads), if built
+BIOSARG=(); [[ -n $FW && -f $FW ]] && BIOSARG=(-bios "$FW")
+[[ $BOOT == cd ]] && ORDER=d || ORDER=c
+CDARG=(-drive file="$ISO",format=raw,if=scsi,index=2,media=cdrom,readonly=on)
+: > monitor.cmd
+tail -f monitor.cmd | "$QEMU" -M 715 -m 128 \
+  -drive file=${DISK:-ns33-hppa.img},format=raw,if=scsi,index=0 \
+  "${CDARG[@]}" \
+  -boot order=$ORDER \
+  -serial file:serial.log \
+  -display cocoa \
+  -audiodev coreaudio,id=snd0 \
+  -monitor stdio "${BIOSARG[@]}" "$@"

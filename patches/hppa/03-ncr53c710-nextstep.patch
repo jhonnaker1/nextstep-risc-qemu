@@ -1,0 +1,171 @@
+--- a/hw/scsi/ncr53c710.c
++++ b/hw/scsi/ncr53c710.c
+@@ -332,6 +332,7 @@
+     s->msg_len = 0;
+     s->waiting = NCR710_WAIT_NONE;
+     s->wait_reselect = false;
++    s->halted_on_irq = false;
+     s->reselection_id = 0;
+     s->dsa = 0;
+     s->dnad = 0;
+@@ -639,6 +640,7 @@
+     s->istat |= NCR710_ISTAT_DIP;
+     ncr710_update_irq(s);
+     ncr710_stop_script(s);
++    s->halted_on_irq = true;
+ }
+ 
+ inline void ncr710_set_phase(NCR710State *s, int phase)
+@@ -889,7 +891,13 @@
+         ncr710_update_irq(s);
+         return;
+     }
+-    if (!s->script_active && !s->waiting) {
++    /*
++     * Do not restart SCRIPTS that stopped on an interrupt the driver has not
++     * serviced yet: running on would overwrite DSPS/DSP before the driver
++     * reads them.  The driver restarts the SCRIPTS itself.
++     */
++    if (!s->script_active && !s->waiting && !s->halted_on_irq &&
++        !(s->istat & (NCR710_ISTAT_DIP | NCR710_ISTAT_SIP))) {
+         ncr710_execute_script(s);
+     }
+ }
+@@ -1312,6 +1320,24 @@
+     s->istat |= NCR710_ISTAT_SIP;
+     ncr710_update_irq(s);
+     s->waiting = NCR710_WAIT_NONE;
++}
++
++/*
++ * Some guest drivers (e.g. NeXTSTEP 3.3 for PA-RISC) run SCRIPTS idle loops
++ * that spin until the host CPU changes something.  On real hardware SCRIPTS
++ * run concurrently with the CPU; here they run in the vCPU thread, so pause
++ * after NCR710_MAX_INSN instructions and resume from a timer, as
++ * lsi53c895a.c does.
++ */
++#define NCR710_MAX_INSN 10000
++
++static void ncr710_scripts_timer_cb(void *opaque)
++{
++    NCR710State *s = opaque;
++
++    if (s->script_active && s->waiting == NCR710_WAIT_NONE) {
++        ncr710_execute_script(s);
++    }
+ }
+ 
+ void ncr710_execute_script(NCR710State *s)
+@@ -1319,9 +1345,21 @@
+     uint32_t insn;
+     uint32_t addr;
+     int opcode;
++    int insn_processed = 0;
++
++    if (!s->scripts_timer) {
++        s->scripts_timer = timer_new_us(QEMU_CLOCK_VIRTUAL,
++                                        ncr710_scripts_timer_cb, s);
++    }
++    timer_del(s->scripts_timer);
+     s->script_active = 1;
+ 
+ again:
++    if (++insn_processed > NCR710_MAX_INSN) {
++        timer_mod(s->scripts_timer,
++                  qemu_clock_get_us(QEMU_CLOCK_VIRTUAL) + 500);
++        return;
++    }
+     insn = ncr710_read_dword(s, s->dsp);
+     if (!insn) {
+         /*
+@@ -1452,7 +1490,13 @@
+                      * ??? Linux drivers compain when this is set. Maybe
+                      * it only applies in low-level mode (unimplemented).
+                      * ncr710_script_scsi_interrupt(s, NCR710_SIST0_CMP, 0);
++                     */
++                    /*
++                     * A successful SELECT ends any earlier WAIT RESELECT;
++                     * otherwise data from this new command is mistaken for
++                     * a reselection (NeXTSTEP 3.3 idles in WAIT RESELECT).
+                      */
++                    s->wait_reselect = false;
+                     s->select_tag = id << 8;
+                     s->scntl1 |= NCR710_SCNTL1_CON;
+ 
+@@ -1597,6 +1641,14 @@
+                 break;
+             }
+             cond = jmp = (insn & (1 << 19)) != 0;
++            if (!(insn & ((1 << 17) | (1 << 18) | (1 << 21)))) {
++                /*
++                 * No comparison enabled: the comparison result is "true", so
++                 * "jump if true" always transfers and "jump if false" never
++                 * does.  NeXTSTEP 3.3 uses the latter as a patchable no-op.
++                 */
++                cond = true;
++            }
+             if (cond == jmp && (insn & (1 << 21))) {
+                 cond = s->carry != 0;
+             }
+@@ -2135,15 +2187,13 @@
+     case NCR710_ISTAT_REG: /* ISTAT */
+         old_val = s->istat;
+ 
+-        if ((old_val & NCR710_ISTAT_DIP) && !(val & NCR710_ISTAT_DIP)) {
+-            /* Clear script interrupt data after Linux processes it */
+-            s->dstat = 0;
+-            s->dsps = 0;
+-        }
+-
+-        if ((old_val & NCR710_ISTAT_SIP) && !(val & NCR710_ISTAT_SIP)) {
+-            s->sstat0 = 0;
+-        }
++        /*
++         * DIP and SIP are read-only status bits: on the real chip they clear
++         * only when DSTAT / SSTAT0 are read.  Clearing the status here on an
++         * ISTAT write loses the interrupt cause for drivers (NeXTSTEP 3.3)
++         * that write ISTAT before reading DSTAT.
++         */
++        (void)old_val;
+ 
+         s->istat = (val & ~(NCR710_ISTAT_DIP | NCR710_ISTAT_SIP)) |
+                   (s->istat & (NCR710_ISTAT_DIP | NCR710_ISTAT_SIP));
+@@ -2151,6 +2201,19 @@
+ 
+         if (val & NCR710_ISTAT_ABRT) {
+             ncr710_script_dma_interrupt(s, NCR710_DSTAT_ABRT);
++        } else if ((val & NCR710_ISTAT_SIGP) &&
++                   s->waiting == NCR710_WAIT_RESELECT && s->wait_reselect &&
++                   !(s->scntl1 & NCR710_SCNTL1_CON)) {
++            /*
++             * SIGP while the SCRIPTS are in WAIT RESELECT: the wait ends and
++             * execution continues at the instruction's alternate address
++             * (still held in DSPS).  NeXTSTEP 3.3 uses this to hand new
++             * commands to its idle loop.
++             */
++            s->wait_reselect = false;
++            s->waiting = NCR710_WAIT_NONE;
++            s->dsp = s->dsps;
++            ncr710_execute_script(s);
+         }
+         break;
+ 
+@@ -2193,6 +2256,7 @@
+     case 0x2f: /* DSP[24:31] */
+         s->dsp &= 0x00ffffff;
+         s->dsp |= val << 24;
++        s->halted_on_irq = false;
+         s->waiting = NCR710_WAIT_NONE;
+         s->script_active = 1;
+         s->istat |= NCR710_ISTAT_CON;
+--- a/hw/scsi/ncr53c710.h
++++ b/hw/scsi/ncr53c710.h
+@@ -203,6 +203,8 @@
+     uint8_t command_complete;   /* NCR710CommandState values */
+ 
+     QEMUTimer *reselection_retry_timer;
++    bool halted_on_irq;          /* SCRIPTS stopped on an interrupt; host restarts */
++    QEMUTimer *scripts_timer;   /* resumes SCRIPTS paused by the insn limit */
+     uint32_t saved_dsps;
+ 
+     uint32_t select_tag;

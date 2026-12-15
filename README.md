@@ -1,0 +1,140 @@
+# NEXTSTEP 3.3 RISC on QEMU
+
+Patches for [QEMU](https://www.qemu.org/) 11.1.4 that let NEXTSTEP 3.3 for RISC
+boot to the desktop on two emulated machines:
+
+- **HP 9000/715** (PA-RISC, `qemu-system-hppa -M 715`)
+- **Sun SPARCstation 20** (`qemu-system-sparc -M SS-20`)
+
+This is a personal fork, published as a patch set. It is **not** an upstream
+QEMU submission. See [About these patches](#about-these-patches).
+
+## Status
+
+| | HP 715 | SPARCstation 20 |
+|---|---|---|
+| Install from CD | yes | yes |
+| Boot to the desktop | yes | yes |
+| Graphics | Artist, 1280 × 1024, 256 colors | TCX (S24), 1024 × 768 × 24 |
+| Keyboard and mouse | PS/2 | Sun Type 5 and Sun mouse |
+| Ethernet | i82596; ping works | Lance; ping works |
+| Sound | Harmony, works | DBRI + CS4215: plays, but each sound repeats for about 6 s (see below) |
+
+### Known problems
+
+- **HP 715:** the graphical (non-verbose) startup stalls; boot with `-v`.
+  Audio volume and recording are not emulated.
+- **SS-20 sound:** NEXTSTEP's `SunDbriAudio` interrupt handler runs for
+  every finished buffer, but its audio thread never receives the event, so
+  the buffers are never refilled and playback stops on a timeout. Moving the
+  DBRI to PIL 9 (its level on real hardware) deadlocks the driver at boot, so
+  it stays at PIL 13 for now.
+- **SS-20:** intermittent hang at "Registering: sc0" during boot; a
+  `system_reset` from the QEMU monitor gets past it.
+- **Both:** NetInfo waits for a parent server at every boot; press `c`.
+
+## Patches
+
+All patches apply with `patch -p1` to an unmodified `qemu-11.1.4` tree, in
+the order below.
+
+### HP 715 (`patches/hppa/`)
+
+| Patch | What it does |
+|---|---|
+| `01-seabios-hppa-bootin-align.patch` | SeaBIOS-hppa firmware: allow boot reads aligned to the device block size instead of 2 KB (NEXTSTEP's loader reads 1 KB UFS fragments from 512-byte-sector disks). Needs the firmware rebuilt. |
+| `02-lasi-ncr710-mirror.patch` | LASI SCSI register mirror |
+| `03-ncr53c710-nextstep.patch` | NCR 53C710 SCSI behavior NEXTSTEP depends on |
+| `04-hppa-cmd-global-reset.patch` | Reboot through `COMMAND_GLOBAL` |
+| `05-artist-nextstep.patch` | Artist graphics: FIFO status, NeXT's RGB bitmap mode (0xbba0), direct-color display |
+| `06-i82596-nextstep.patch` | i82596 Ethernet: PORT command decode, flexible-mode TCB data, throttling no longer blocking TX/RX, IRQ dropped on acknowledge |
+| `07-lasi-harmony-audio.patch` | LASI interrupt acknowledge and re-delivery, plus Harmony audio emulation (4 KB buffers via PNXTADD, u-law, A-law and 16-bit) |
+
+### SPARCstation 20 (`patches/sparc/`)
+
+| Patch | What it does |
+|---|---|
+| `01-esp-irq-delay.patch` | ESP SCSI: delay the completion interrupt by 200 µs (`QEMU_ESP_IRQ_DELAY_US`) |
+| `02-sun4m-ss20-nextstep.patch` | SS-20 board: CPU-module (MXCC) registers, TCX at its standard address, DBRI identity FCode with `intr` and `interrupts` properties, DBRI device wiring |
+| `03-sun4m-dbri-audio.patch` | New `sun4m-dbri` device: DBRI (T7259) command queue, pipes, interrupt queue and DMA, with a CS4215 codec. Output goes to a QEMU audio backend. Includes 22.5 dB of make-up gain, because NEXTSTEP's loudest setting is −22.5 dB at the codec (`DBRI_GAIN_OFFSET` changes it). |
+
+## Building
+
+```sh
+tar xf qemu-11.1.4.tar.xz
+cd qemu-11.1.4
+for p in ../patches/hppa/*.patch ../patches/sparc/*.patch; do patch -p1 < "$p"; done
+./configure --target-list=hppa-softmmu,sparc-softmmu
+make -j"$(nproc)"
+```
+
+The HP 715 also needs the patched firmware: rebuild `roms/seabios-hppa` with
+an `hppa-linux` cross compiler and pass the resulting `hppa-firmware.img` to
+`boot-715.sh` as `FW=`.
+
+## Running
+
+You need your own copies of:
+
+- the NEXTSTEP 3.3 RISC CD image,
+- for the SS-20, a SPARCstation 20 OpenBoot 2.25 PROM image.
+
+Neither is included.
+
+```sh
+# HP 715: first boot from CD to install, then from disk
+QEMU=build/qemu-system-hppa ISO=/path/to/NeXTSTEP-3.3-RISC.iso FW=/path/to/hppa-firmware.img \
+  scripts/boot-715.sh cd
+# SS-20
+QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso ROM=/path/to/ss20_v2.25_rom \
+  VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
+```
+
+Both scripts use `-audiodev coreaudio` (macOS); change it to your platform's
+audio backend elsewhere.
+
+Tips:
+
+- **HP 715:** type `-v` at the `boot:` prompt.
+- **SS-20:** at `ok`, type `boot disk -v`. If a key typed at `boot:` gives
+  "Data Access Error", send `system_reset` from the QEMU monitor.
+- **SS-20 helpers:** `boot-ss20.sh` exposes the serial console and the QEMU
+  monitor as plain files through `conbridge.py`: append to `cmd.txt` or
+  `mon.txt`, and read `console.log` or `monitor.log`.
+- **Typing:** `kbd.py 'text\r'` (SS-20) and `kbd715.py` (HP 715) type on the
+  emulated keyboard through the monitor's `sendkey`.
+- **Shutdown:** shut down from NEXTSTEP (Log Out, then Power Off). An unclean
+  stop makes the next boot run a long disk check.
+
+### Guest settings that helped
+
+- **Static network:** `/etc/hostconfig` with address 10.0.2.15 and router
+  10.0.2.2, for QEMU user networking. NEXTSTEP otherwise waits for a NeXT-style
+  BOOTP reply.
+- **DNS:** `/etc/resolv.conf` with `nameserver 10.0.2.3`.
+- **Root disk:** `/etc/fstab` with root on `/dev/sd1a`, the hard disk at SCSI
+  target 3 (SS-20) or 0 (715), since the CD is `sd0`.
+- **SS-20 sound:** add "Sun Audio" in Configure.app.
+
+### Debug logging
+
+Set these environment variables when starting QEMU:
+
+- `I596_DEBUG=1`: i82596 Ethernet
+- `HARMONY_DEBUG=1`: HP 715 audio
+- `DBRI_DEBUG=1`: SS-20 audio
+
+## About these patches
+
+These patches were written largely with an AI coding assistant (Claude), with
+testing and direction by the repository owner. QEMU's
+[policy on AI-generated content](https://github.com/qemu/qemu/blob/master/docs/devel/llm-usage.rst)
+does not accept large LLM-written functional changes, so this code is **not
+suitable for submitting upstream as is**. If you maintain one of these devices
+and want to fix the same behavior in QEMU, treat the patches as a description
+of what NEXTSTEP expects from the hardware, not as code to merge.
+
+## License
+
+QEMU is licensed under the GNU General Public License, version 2 (see
+`COPYING`). These patches modify QEMU and are under the same license.

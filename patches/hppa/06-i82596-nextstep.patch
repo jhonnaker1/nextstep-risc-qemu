@@ -1,0 +1,212 @@
+--- a/hw/net/i82596.c
++++ b/hw/net/i82596.c
+@@ -544,6 +544,20 @@
+         total_len = frame_len;
+ 
+     } else {
++        /*
++         * Flexible mode: TCB count bytes of frame data may follow the
++         * TFD header (at +16) before the TBD list (NEXTSTEP's eci596
++         * driver puts the Ethernet header there).
++         */
++        uint16_t tcb_len = desc->tcb_count & SIZE_MASK;
++        if (tcb_len > 0) {
++            if (tcb_len > sizeof(s->tx_buffer)) {
++                return -1;
++            }
++            address_space_read(&address_space_memory, tfd_addr + 16,
++                               MEMTXATTRS_UNSPECIFIED, s->tx_buffer, tcb_len);
++            total_len = tcb_len;
++        }
+         tbd_addr = desc->tbd_addr;
+         while (tbd_addr != I596_NULL && tbd_addr != 0) {
+             uint16_t buf_size;
+@@ -692,6 +706,13 @@
+     }
+     s->last_tx_len = frame_len;
+     trace_i82596_transmit(frame_len, addr);
++    if (getenv("I596_DEBUG")) {
++        uint8_t *b = s->tx_buffer;
++        fprintf(stderr, "I596 TX len=%d dst=%02x:%02x:%02x:%02x:%02x:%02x src=%02x:%02x:%02x:%02x:%02x:%02x type=%02x%02x"
++                " ip-proto=%02x ports=%02x%02x>%02x%02x\n", (int)frame_len,
++                b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9],
++                b[10], b[11], b[12], b[13], b[23], b[34], b[35], b[36], b[37]);
++    }
+ 
+     if (I596_LOOPBACK) {
+         i82596_receive(qemu_get_queue(s->nic), s->tx_buffer, frame_len);
+@@ -703,6 +724,11 @@
+     }
+ 
+ tx_complete:
++    if (getenv("I596_DEBUG") && !success) {
++        fprintf(stderr, "I596 TX-FAIL tfd=%08x cmd=%04x tbd=%08x tcb=%04x "
++                "coll=%d status=%04x\n", (unsigned)tfd_addr, tfd.command,
++                tfd.tbd_addr, tfd.tcb_count, collision_count, tx_status);
++    }
+     i82596_tx_update_status(s, tfd_addr, &tfd, tx_status, collision_count,
+                             success);
+     i82596_update_statistics(s, true, tx_status, collision_count);
+@@ -724,10 +750,6 @@
+         return true;
+     }
+ 
+-    if (!s->throttle_state && !I596_FULL_DUPLEX) {
+-        return (s->queue_count < PACKET_QUEUE_SIZE);
+-    }
+-
+     return true;
+ }
+ 
+@@ -1200,14 +1222,11 @@
+ {
+     I82596State *s = qemu_get_nic_opaque(nc);
+ 
+-    if (!I596_FULL_DUPLEX && !s->throttle_state) {
+-        if (s->queue_count < PACKET_QUEUE_SIZE) {
+-            goto queue_packet;
+-        }
+-        trace_i82596_receive_suspended();
+-        return size;
++    if (getenv("I596_DEBUG")) {
++        fprintf(stderr, "I596 RX len=%zu rx_status=%d throttle=%d dst=%02x:%02x:%02x:%02x:%02x:%02x type=%02x%02x\n",
++                size, s->rx_status, s->throttle_state, buf[0], buf[1], buf[2],
++                buf[3], buf[4], buf[5], buf[12], buf[13]);
+     }
+-
+     if (s->rx_status != RX_READY) {
+         if (s->queue_count >= PACKET_QUEUE_SIZE) {
+             trace_i82596_receive_queue_full();
+@@ -1216,7 +1235,7 @@
+             i82596_record_error(s, RX_OVER_ERRORS, false);
+             return size;
+         }
+-queue_packet:
++
+         if (size <= PKT_BUF_SZ) {
+             memcpy(s->packet_queue[s->queue_head], buf, size);
+             s->packet_queue_len[s->queue_head] = size;
+@@ -1314,15 +1333,12 @@
+         return true;
+     }
+ 
+-    if (!s->throttle_state) {
+-        return false;
+-    }
+-
+-    if (!I596_LOOPBACK && (qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) % 100 < 5)) {
+-        s->collision_events++;
+-        return false;
+-    }
+-
++    /*
++     * The emulated medium is never busy.  Bus throttling only limits how
++     * long the chip may hold the system bus; it must not gate transmission
++     * (NEXTSTEP leaves the SCB throttle timers uninitialised, which kept
++     * throttle_state false and aborted every frame).
++     */
+     return true;
+ }
+ 
+@@ -1682,6 +1698,10 @@
+         set_uint16(s->cmd_p, STAT_B);
+         uint16_t cmd = get_uint16(s->cmd_p + 2);
+         uint32_t next_addr = get_uint32(s->cmd_p + 4);
++        if (getenv("I596_DEBUG")) {
++            fprintf(stderr, "I596 CMD at %08x cmd=%04x next=%08x\n",
++                    s->cmd_p, cmd, next_addr);
++        }
+         next_addr = (next_addr == 0) ? I596_NULL :
+                     i82596_translate_address(s, next_addr, false);
+         switch (cmd & CMD_MASK) {
+@@ -1770,9 +1790,18 @@
+     uint8_t ruc = (command >> 4) & 0x7;
+ 
+     trace_i82596_scb_command(cuc, ruc);
++    if (getenv("I596_DEBUG")) {
++        fprintf(stderr, "I596 SCB cmd=%04x cuc=%d ruc=%d cbl=%08x rfa=%08x "
++                "cu=%d\n", command, cuc, ruc, get_uint32(s->scb + 4),
++                get_uint32(s->scb + 8), s->cu_status);
++    }
+ 
+     set_uint16(s->scb + 2, 0);
+     s->scb_status &= ~(command & SCB_ACK_MASK);
++    if ((command & SCB_ACK_MASK) && !(s->scb_status & SCB_ACK_MASK)) {
++        /* All status bits acknowledged: drop the interrupt request. */
++        qemu_set_irq(s->irq, 0);
++    }
+ 
+     if (command & SCB_STATUS_RNR) {
+         s->rnr_signaled = false;
+@@ -1932,6 +1961,23 @@
+                       get_uint32(s->iscp + 8);
+         s->scb = i82596_translate_address(s, s->scb, false);
+         trace_i82596_ca_init(s->scb, s->mode, s->scb_base);
++        if (getenv("I596_DEBUG")) {
++            fprintf(stderr, "I596 CA-init scp=%08x sysbus=%02x mode=%d "
++                    "iscp=%08x scb=%08x base=%08x\n", s->scp, s->sysbus,
++                    s->mode, s->iscp, s->scb, s->scb_base);
++            {
++                uint8_t b[16];
++                address_space_read(&address_space_memory, s->scp,
++                                   MEMTXATTRS_UNSPECIFIED, b, 16);
++                fprintf(stderr, "I596 SCP :");
++                for (int k = 0; k < 16; k++) fprintf(stderr, " %02x", b[k]);
++                address_space_read(&address_space_memory, s->iscp,
++                                   MEMTXATTRS_UNSPECIFIED, b, 16);
++                fprintf(stderr, "\nI596 ISCP:");
++                for (int k = 0; k < 16; k++) fprintf(stderr, " %02x", b[k]);
++                fprintf(stderr, "\n");
++            }
++        }
+ 
+         /*
+          * Complete initialization sequence:
+@@ -2002,6 +2048,9 @@
+ {
+     I82596State *s = opaque;
+     trace_i82596_ioport_write(addr, val);
++    if (getenv("I596_DEBUG")) {
++        fprintf(stderr, "I596 PORT cmd=%x val=%08x\n", addr, val);
++    }
+     switch (addr) {
+     case PORT_RESET:
+         i82596_s_reset(s);
+--- a/hw/net/lasi_i82596.c
++++ b/hw/net/lasi_i82596.c
+@@ -35,6 +35,9 @@
+     SysBusI82596State *d = opaque;
+ 
+     trace_lasi_82596_mem_writew(addr, val);
++    if (getenv("I596_DEBUG")) {
++        fprintf(stderr, "I596 W %02x=%08x\n", (int)addr, (unsigned)val);
++    }
+     switch (addr) {
+     case PA_I82596_RESET:
+         i82596_h_reset(&d->state);
+@@ -42,9 +45,13 @@
+     case PA_CPU_PORT_L_ACCESS:
+         d->val_index++;
+         if (d->val_index == 0) {
++            /*
++             * The PORT command is the low 4 bits; the rest is a 16-byte
++             * aligned address (NEXTSTEP uses addresses that are not
++             * 256-byte aligned, e.g. 0x00860560 + PORT_ALTSCP).
++             */
+             uint32_t v = d->last_val | (val << 16);
+-            v = v & ~0xff;
+-            i82596_ioport_writew(&d->state, d->last_val & 0xff, v);
++            i82596_ioport_writew(&d->state, v & 0x0f, v & ~0x0f);
+         }
+         d->last_val = val;
+         break;
+@@ -75,6 +82,9 @@
+         val = i82596_ioport_readw(&d->state, addr);
+     }
+     trace_lasi_82596_mem_readw(addr, val);
++    if (getenv("I596_DEBUG")) {
++        fprintf(stderr, "I596 R %02x=%08x\n", (int)addr, (unsigned)val);
++    }
+     return val;
+ }
+ 

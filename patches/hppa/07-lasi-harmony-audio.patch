@@ -1,0 +1,388 @@
+--- a/hw/misc/lasi.c
++++ b/hw/misc/lasi.c
+@@ -20,6 +20,9 @@
+ #include "migration/vmstate.h"
+ #include "qom/object.h"
+ #include "hw/misc/lasi.h"
++#include "hw/core/cpu.h"
++#include "qemu/audio.h"
++#include "system/address-spaces.h"
+ 
+ 
+ static bool lasi_chip_mem_valid(void *opaque, hwaddr addr,
+@@ -36,8 +39,7 @@
+     case LASI_IAR:
+ 
+     case LASI_LPT:
+-    case LASI_AUDIO:
+-    case LASI_AUDIO + 4:
++    case LASI_AUDIO ... LASI_AUDIO + 0x3f:   /* Harmony audio registers */
+     case LASI_UART:
+     case LASI_LAN:
+     case LASI_LAN + 12: /* LASI LAN MAC */
+@@ -50,8 +52,243 @@
+ 
+     trace_lasi_chip_mem_valid(addr, ret);
+     return ret;
++}
++
++
++/*
++ * HP Harmony audio (LASI + 0x4000).  The driver hands the chip 4 KB
++ * buffers through PNXTADD; the chip plays PCURADD, and when a buffer is
++ * finished it moves PNXTADD into PCURADD, sets DSTATUS.PN and interrupts
++ * (if DSTATUS.IE) so the driver supplies the next one.
++ */
++#define HARMONY_ID       0x00
++#define HARMONY_RESET    0x04
++#define HARMONY_CNTL     0x08
++#define HARMONY_GAINCTL  0x0c
++#define HARMONY_PNXTADD  0x10
++#define HARMONY_PCURADD  0x14
++#define HARMONY_RNXTADD  0x18
++#define HARMONY_RCURADD  0x1c
++#define HARMONY_DSTATUS  0x20
++#define HARMONY_DIAG     0x3c
++#define HARMONY_CNTL_C   0x80000000u
++#define HARMONY_DSTATUS_IE 0x80000000u
++#define HARMONY_DSTATUS_PN 0x00000200u
++#define HARMONY_BUF_SIZE 4096
++#define HREG(s, off)     ((s)->audio[(off) >> 2])
++
++static bool harmony_debug(void)
++{
++    static int on = -1;
++    if (on < 0) {
++        on = getenv("HARMONY_DEBUG") != NULL;
++    }
++    return on;
++}
++
++static int harmony_rate(uint32_t cntl)
++{
++    static const int rates[32] = {
++        [0x08] = 8000, [0x09] = 16000, [0x0a] = 27428, [0x0b] = 32000,
++        [0x0e] = 48000, [0x0f] = 9600, [0x10] = 5512, [0x11] = 11025,
++        [0x12] = 18900, [0x13] = 22050, [0x14] = 37800, [0x15] = 44100,
++        [0x16] = 33075, [0x17] = 6615,
++    };
++    int r = rates[cntl & 0x1f];
++    return r ? r : 8000;
++}
++
++static int16_t harmony_ulaw(uint8_t u)
++{
++    int t;
++    u = ~u;
++    t = ((u & 0x0f) << 3) + 0x84;
++    t <<= (u & 0x70) >> 4;
++    return (u & 0x80) ? (0x84 - t) : (t - 0x84);
++}
++
++static int16_t harmony_alaw(uint8_t a)
++{
++    int t, seg;
++    a ^= 0x55;
++    t = (a & 0x0f) << 4;
++    seg = (a & 0x70) >> 4;
++    if (seg == 0) {
++        t += 8;
++    } else {
++        t = (t + 0x108) << (seg - 1);
++    }
++    return (a & 0x80) ? t : -t;
++}
++
++static void harmony_update_irq(LasiState *s)
++{
++    int level = s->play_need_next &&
++                (HREG(s, HARMONY_DSTATUS) & HARMONY_DSTATUS_IE);
++    qemu_set_irq(qdev_get_gpio_in(DEVICE(s), LASI_IRQ_AUDIO_HPA), level);
++}
++
++static void harmony_callback(void *opaque, int avail)
++{
++    LasiState *s = opaque;
++    uint32_t cntl = HREG(s, HARMONY_CNTL);
++    int fmt = (cntl >> 6) & 3;          /* 0 = 16-bit linear, 1 = u-law, 2 = A-law */
++    int in_bytes = fmt ? 1 : 2;         /* bytes per input sample */
++    uint8_t in[HARMONY_BUF_SIZE];
++    int16_t out[HARMONY_BUF_SIZE];
++
++    if (HREG(s, HARMONY_PCURADD) == 0) {
++        /* No buffer supplied yet: play silence. */
++        memset(out, 0, sizeof(out));
++        while (avail >= 2) {
++            size_t w = audio_be_write(s->audio_be, s->voice, out,
++                                      MIN((size_t)avail, sizeof(out)));
++            if (w == 0) {
++                break;
++            }
++            avail -= w;
++        }
++        return;
++    }
++
++    while (avail >= 2) {
++        uint32_t left = HARMONY_BUF_SIZE - s->play_pos;
++        uint32_t n = MIN(left, (uint32_t)(avail / 2) * in_bytes);
++        uint32_t i, samples;
++
++        n -= n % in_bytes;
++        if (n == 0) {
++            break;
++        }
++        address_space_read(&address_space_memory,
++                           HREG(s, HARMONY_PCURADD) + s->play_pos,
++                           MEMTXATTRS_UNSPECIFIED, in, n);
++        samples = n / in_bytes;
++        for (i = 0; i < samples; i++) {
++            if (fmt == 1) {
++                out[i] = harmony_ulaw(in[i]);
++            } else if (fmt == 2) {
++                out[i] = harmony_alaw(in[i]);
++            } else {
++                out[i] = (int16_t)((in[2 * i] << 8) | in[2 * i + 1]);
++            }
++        }
++        samples = audio_be_write(s->audio_be, s->voice, out, samples * 2) / 2;
++        if (samples == 0) {
++            break;
++        }
++        avail -= samples * 2;
++        s->play_pos += samples * in_bytes;
++        if (s->play_pos >= HARMONY_BUF_SIZE) {
++            s->play_pos = 0;
++            HREG(s, HARMONY_PCURADD) = HREG(s, HARMONY_PNXTADD);
++            s->play_need_next = true;
++            harmony_update_irq(s);
++        }
++    }
++}
++
++static void harmony_configure(LasiState *s)
++{
++    uint32_t cntl = HREG(s, HARMONY_CNTL) & 0xff;
++    struct audsettings as;
++
++    if (!s->audio_be) {
++        Error *err = NULL;
++        s->audio_be = audio_be_by_name("snd0", NULL);
++        if (!s->audio_be) {
++            s->audio_be = audio_get_default_audio_be(&err);
++        }
++        if (!s->audio_be) {
++            if (harmony_debug() && err) {
++                fprintf(stderr, "HARMONY no audio backend: %s\n",
++                        error_get_pretty(err));
++            }
++            error_free(err);
++            return;
++        }
++    }
++    if (s->voice && s->voice_cfg == cntl) {
++        return;
++    }
++    as.freq = harmony_rate(cntl);
++    as.nchannels = (cntl & 0x20) ? 2 : 1;
++    as.fmt = AUDIO_FORMAT_S16;
++    as.big_endian = HOST_BIG_ENDIAN;
++    s->voice = audio_be_open_out(s->audio_be, s->voice, "harmony", s,
++                                 harmony_callback, &as);
++    s->voice_cfg = cntl;
++    if (harmony_debug()) {
++        fprintf(stderr, "HARMONY voice %d Hz %d ch fmt %d -> %p\n", as.freq,
++                as.nchannels, (cntl >> 6) & 3, (void *)s->voice);
++    }
++    if (s->voice) {
++        audio_be_set_active_out(s->audio_be, s->voice, true);
++    }
+ }
+ 
++static uint32_t harmony_read(LasiState *s, hwaddr off)
++{
++    uint32_t val;
++
++    switch (off) {
++    case HARMONY_CNTL:          /* control changes take effect at once */
++        val = HREG(s, HARMONY_CNTL) & ~HARMONY_CNTL_C;
++        break;
++    case HARMONY_DSTATUS:
++        val = (HREG(s, HARMONY_DSTATUS) & HARMONY_DSTATUS_IE) |
++              (s->play_need_next ? HARMONY_DSTATUS_PN : 0);
++        break;
++    case HARMONY_DIAG:          /* clock running */
++        val = HREG(s, HARMONY_DIAG) | 1;
++        break;
++    default:
++        val = s->audio[(off >> 2) & 15];
++        break;
++    }
++    if (harmony_debug() && off != HARMONY_DSTATUS) {
++        fprintf(stderr, "HARMONY R %02x = %08x\n", (unsigned)off, val);
++    }
++    return val;
++}
++
++static void harmony_write(LasiState *s, hwaddr off, uint32_t val)
++{
++    if (harmony_debug()) {
++        fprintf(stderr, "HARMONY W %02x = %08x\n", (unsigned)off, val);
++    }
++    s->audio[(off >> 2) & 15] = val;
++    switch (off) {
++    case HARMONY_RESET:
++        if (val & 1) {
++            s->play_pos = 0;
++            s->play_need_next = false;
++            harmony_update_irq(s);
++        }
++        break;
++    case HARMONY_CNTL:
++        harmony_configure(s);
++        break;
++    case HARMONY_PNXTADD:
++        if (HREG(s, HARMONY_PCURADD) == 0) {
++            /* Idle chip: start on this buffer and ask for the next. */
++            HREG(s, HARMONY_PCURADD) = val;
++            s->play_pos = 0;
++            s->play_need_next = true;
++            harmony_update_irq(s);
++            harmony_configure(s);
++            break;
++        }
++        s->play_need_next = false;
++        harmony_update_irq(s);
++        harmony_configure(s);
++        break;
++    case HARMONY_DSTATUS:
++        harmony_update_irq(s);
++        break;
++    }
++}
++
+ static MemTxResult lasi_chip_read_with_attrs(void *opaque, hwaddr addr,
+                                              uint64_t *data, unsigned size,
+                                              MemTxAttrs attrs)
+@@ -71,6 +308,16 @@
+          * "unexpected" interrupt.
+          */
+         val = s->ipr & s->imr;
++        /*
++         * Reading IRR acknowledges the interrupts it reports: they stay
++         * latched in IPR until read, and a source that is still asserted
++         * is delivered again only on its next request.  NEXTSTEP's
++         * dispatcher re-reads IRR until it is empty, and its DriverKit
++         * handlers only wake a driver thread, so a level that stayed
++         * visible here (e.g. the i82596 before its driver acknowledges)
++         * would keep the CPU in the dispatcher forever.
++         */
++        s->ipr &= ~val;
+         break;
+     case LASI_IMR:
+         val = s->imr;
+@@ -87,6 +334,9 @@
+         val = s->iar;
+         break;
+ 
++    case LASI_AUDIO ... LASI_AUDIO + 0x3f:
++        val = harmony_read(s, addr - LASI_AUDIO);
++        break;
+     case LASI_LPT:
+     case LASI_UART:
+     case LASI_LAN:
+@@ -113,8 +363,11 @@
+         break;
+ 
+     default:
+-        /* Controlled by lasi_chip_mem_valid above. */
+-        g_assert_not_reached();
++        /* Controlled by lasi_chip_mem_valid above; don't abort the VM. */
++        qemu_log_mask(LOG_UNIMP, "LASI: unhandled read at 0x%" HWADDR_PRIx "\n",
++                      addr);
++        val = 0;
++        break;
+     }
+ 
+     trace_lasi_chip_read(addr, val);
+@@ -136,7 +389,28 @@
+         /* read-only.  */
+         break;
+     case LASI_IMR:
++    {
++        /*
++         * Sources are level triggered: unmasking one whose line is still
++         * asserted delivers it again (its earlier request may have been
++         * consumed by an IRR read while it was masked).
++         */
++        uint32_t newly = val & ~s->imr & s->level;
++        if (getenv("I596_DEBUG")) {
++            uint32_t pc = current_cpu ?
++                (uint32_t)CPU_GET_CLASS(current_cpu)->get_pc(current_cpu) : 0;
++            fprintf(stderr, "LASI IMR %08x -> %08x level=%08x ipr=%08x "
++                    "pc=%08x\n", s->imr, (uint32_t)val, s->level, s->ipr, pc);
++        }
+         s->imr = val;
++        if (newly) {
++            s->ipr |= newly;
++            if ((s->icr & ICR_BUS_ERROR_BIT) == 0) {
++                uint32_t iar = s->iar;
++                stl_be_phys(&address_space_memory, iar & -32, iar & 31);
++            }
++        }
++    }
+         if (((val & LASI_IRQ_BITS) != val) && (val != 0xffffffff)) {
+             qemu_log_mask(LOG_GUEST_ERROR,
+                 "LASI: tried to set invalid %lx IMR value.\n",
+@@ -158,9 +432,8 @@
+     case LASI_LPT:
+         /* XXX: reset parallel port */
+         break;
+-    case LASI_AUDIO:
+-    case LASI_AUDIO + 4:
+-        /* XXX: reset audio port */
++    case LASI_AUDIO ... LASI_AUDIO + 0x3f:
++        harmony_write(s, addr - LASI_AUDIO, val);
+         break;
+     case LASI_UART:
+         /* XXX: reset serial port */
+@@ -240,7 +513,11 @@
+     LasiState *s = opaque;
+     uint32_t bit = 1u << irq;
+ 
++    if (getenv("I596_DEBUG") && irq == 8 && !!(s->level & bit) != !!level) {
++        fprintf(stderr, "LASI LAN level %d imr=%08x\n", level, s->imr);
++    }
+     if (level) {
++        s->level |= bit;
+         s->ipr |= bit;
+         if ((bit & s->imr) && (s->icr & ICR_BUS_ERROR_BIT) == 0) {
+             uint32_t iar = s->iar;
+@@ -253,6 +530,7 @@
+          * in IPR (and hence IRR) and is redelivered as a phantom "unexpected"
+          * core I/O interrupt on every later interrupt.
+          */
++        s->level &= ~bit;
+         s->ipr &= ~bit;
+     }
+ }
+--- a/include/hw/misc/lasi.h
++++ b/include/hw/misc/lasi.h
+@@ -70,10 +70,17 @@
+     uint32_t ipr;
+     uint32_t icr;
+     uint32_t iar;
++    uint32_t level;         /* current level of each interrupt source */
+ 
+     uint32_t errlog;
+     uint32_t amr;
+     uint32_t rtc_ref;
++    uint32_t audio[16];     /* Harmony audio registers */
++    struct AudioBackend *audio_be;
++    struct SWVoiceOut *voice;
++    uint32_t play_pos;      /* bytes played of the current 4 KB buffer */
++    uint32_t voice_cfg;     /* CNTL format/stereo/rate the voice is open with */
++    bool play_need_next;    /* DSTATUS.PN: chip wants a new PNXTADD */
+ 
+     MemoryRegion this_mem;
+ };

@@ -1,0 +1,24 @@
+--- a/roms/seabios-hppa/src/parisc/parisc.c
++++ b/roms/seabios-hppa/src/parisc/parisc.c
+@@ -1282,13 +1282,17 @@
+                     // read one block at least.
+                     if (bytes_requested && (bytes_requested < disk_op.drive_fl->blksize))
+                         bytes_requested = disk_op.drive_fl->blksize;
+-                    /* reqsize must be multiple of 2K */
+-                    if (bytes_requested & (FW_BLOCKSIZE-1))
++                    /*
++                     * reqsize must be a multiple of the device block size.
++                     * (Was 2K; NeXTSTEP 3.3's boot loader reads 1K UFS
++                     * fragments from 512-byte-sector disks.)
++                     */
++                    if (bytes_requested & (disk_op.drive_fl->blksize-1))
+                         return PDC_INVALID_ARG;
+                     /* reqsize must not be bigger than maxsize */
+                     // if (bytes_requested > ARG8) return PDC_INVALID_ARG;
+-                    /* medium start must be 2K aligned */
+-                    if (ARG5 & (FW_BLOCKSIZE-1))
++                    /* medium start must be aligned to the device block size */
++                    if (ARG5 & (disk_op.drive_fl->blksize-1))
+                         return PDC_INVALID_ARG;
+ #if PDC_VERY_STRICT
+                     /* If we are strict, a 715 may not be able to boot from some ODE CD-ROMS. */

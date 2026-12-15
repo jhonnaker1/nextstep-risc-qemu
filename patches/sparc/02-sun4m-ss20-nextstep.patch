@@ -1,0 +1,189 @@
+--- a/hw/sparc/sun4m.c
++++ b/hw/sparc/sun4m.c
+@@ -32,6 +32,7 @@
+ #include "qemu/error-report.h"
+ #include "qemu/timer.h"
+ #include "hw/sparc/sun4m_iommu.h"
++#include "system/address-spaces.h"
+ #include "hw/rtc/m48t59.h"
+ #include "migration/vmstate.h"
+ #include "hw/sparc/sparc32_dma.h"
+@@ -507,7 +508,17 @@
+     if (depth == 8) {
+         sysbus_mmio_map(s, 7, addr + 0x00300000ULL);
+     } else {
++        MemoryRegion *thc_alias = g_new(MemoryRegion, 1);
++
+         sysbus_mmio_map(s, 7, addr + 0x00301000ULL);
++        /*
++         * NS33: NEXTSTEP's S24FrameBuffer driver uses the THC at the
++         * standard 0x300000 offset (THC_MISC at 0x300818) in 24-bit mode too.
++         */
++        memory_region_init_alias(thc_alias, OBJECT(dev), "tcx.thc.alias",
++                                 sysbus_mmio_get_region(s, 7), 0, 0x1000);
++        memory_region_add_subregion(get_system_memory(),
++                                    addr + 0x00300000ULL, thc_alias);
+     }
+     /* 11/DHC : */
+     sysbus_mmio_map(s, 8, addr + 0x00240000ULL);
+@@ -799,7 +810,122 @@
+ }
+ 
+ static void dummy_fdc_tc(void *opaque, int irq, int level)
++{
++}
++
++/*
++ * FCode for the on-board DBRI: name "SUNW,DBRIe", reg <e 10000 100>,
++ * intr <d 0>, interrupts <7>.  (PIL 9 deadlocks: NEXTSTEP configures the
++ * driver at PIL 9 and waits for its interrupts.)
++ *   b(") "SUNW,DBRIe" device-name
++ *   my-address 10000 + my-space 100 reg  end0
++ */
++static void dbri_prom_init(hwaddr base)
++{
++    static const uint8_t body[] = {
++        0x12, 10, 'S', 'U', 'N', 'W', ',', 'D', 'B', 'R', 'I', 'e',
++        0x02, 0x01,                                 /* device-name */
++        0x01, 0x02,                                 /* my-address */
++        0x10, 0x00, 0x01, 0x00, 0x00,               /* b(lit) 10000 */
++        0x1e,                                       /* + */
++        0x01, 0x03,                                 /* my-space */
++        0x10, 0x00, 0x00, 0x01, 0x00,               /* b(lit) 100 */
++        0x01, 0x16,                                 /* reg */
++        /* intr: <d 0> (SBus level 7 = PIL 13) */
++        0x10, 0x00, 0x00, 0x00, 0x0d, 0x01, 0x11,   /* d encode-int */
++        0x10, 0x00, 0x00, 0x00, 0x00, 0x01, 0x11,   /* 0 encode-int */
++        0x01, 0x12,                                 /* encode+ */
++        0x12, 4, 'i', 'n', 't', 'r', 0x01, 0x10,    /* " intr" property */
++        /* interrupts: <7> */
++        0x10, 0x00, 0x00, 0x00, 0x07, 0x01, 0x11,
++        0x12, 10, 'i', 'n', 't', 'e', 'r', 'r', 'u', 'p', 't', 's',
++        0x01, 0x10,
++        0x00,                                       /* end0 */
++    };
++    MemoryRegion *mr = g_new(MemoryRegion, 1);
++    uint8_t *p;
++    uint16_t sum = 0;
++    uint32_t len = 8 + sizeof(body);
++    size_t i;
++
++    memory_region_init_rom(mr, NULL, "sun-DBRI.prom", 0x1000, &error_fatal);
++    p = memory_region_get_ram_ptr(mr);
++    memset(p, 0, 0x1000);
++    for (i = 0; i < sizeof(body); i++) {
++        sum += body[i];
++    }
++    p[0] = 0xf1;                    /* start1 */
++    p[1] = 0x08;                    /* format */
++    p[2] = sum >> 8;
++    p[3] = sum;
++    p[4] = len >> 24;
++    p[5] = len >> 16;
++    p[6] = len >> 8;
++    p[7] = len;
++    memcpy(p + 8, body, sizeof(body));
++    memory_region_add_subregion(get_system_memory(), base, mr);
++}
++
++/*
++ * SuperSPARC MXCC registers seen through the module's MBus physical space.
++ * A module with MBus ID n decodes 0xf_f000_0000 + (n << 24); its MXCC
++ * register block (ASI 2, 0x01c0_0xxx) also appears at +0x00c0_0xxx there.
++ * Sun OBP 2.x reads the MBus port register (0xf00) this way at power-on to
++ * learn its module ID; without it OBP takes a data access error and leaves
++ * per-CPU state uninitialized, which later crashes "boot".
++ */
++static uint64_t mxcc_mbus_read(void *opaque, hwaddr addr, unsigned size)
++{
++    CPUSPARCState *env = opaque;
++    uint64_t reg;
++
++    switch (addr & ~7ULL) {
++    case 0xa00: reg = env->mxccregs[3]; break;   /* control */
++    case 0xc00: reg = env->mxccregs[5]; break;   /* module reset */
++    case 0xe00: reg = env->mxccregs[6]; break;   /* error */
++    case 0xf00: reg = env->mxccregs[7]; break;   /* MBus port address */
++    default:
++        return 0;
++    }
++    if (size == 8) {
++        return reg;
++    }
++    /* big-endian: offset 0 is the high word */
++    reg >>= (8 - size - (addr & 7)) * 8;
++    return reg & ((size == 4) ? 0xffffffffULL : (1ULL << (size * 8)) - 1);
++}
++
++static void mxcc_mbus_write(void *opaque, hwaddr addr, uint64_t val,
++                            unsigned size)
++{
++    CPUSPARCState *env = opaque;
++
++    if ((addr & ~7ULL) == 0xe00) {
++        env->mxccregs[6] &= ~val;  /* writing 1 clears error bits */
++    }
++}
++
++static const MemoryRegionOps mxcc_mbus_ops = {
++    .read = mxcc_mbus_read,
++    .write = mxcc_mbus_write,
++    .endianness = DEVICE_BIG_ENDIAN,
++    .valid = { .min_access_size = 1, .max_access_size = 8 },
++    .impl = { .min_access_size = 1, .max_access_size = 8 },
++};
++
++static void mxcc_mbus_init(DeviceState *cpudev, unsigned int id)
+ {
++    CPUSPARCState *env = &SPARC_CPU(cpudev)->env;
++    MemoryRegion *mr;
++    hwaddr base;
++
++    if (!env->def.mxcc_version) {
++        return;
++    }
++    mr = g_new(MemoryRegion, 1);
++    base = 0xff0000000ULL + ((hwaddr)((id + 8) & 0xf) << 24) + 0xc00000;
++    memory_region_init_io(mr, NULL, &mxcc_mbus_ops, env, "mxcc-mbus", 0x1000);
++    memory_region_add_subregion(get_system_memory(), base, mr);
+ }
+ 
+ static void sun4m_hw_init(MachineState *machine)
+@@ -832,6 +958,7 @@
+     /* init CPUs */
+     for(i = 0; i < smp_cpus; i++) {
+         cpus[i] = cpu_devinit(machine->cpu_type, i, hwdef->slavio_base);
++        mxcc_mbus_init(cpus[i], i);
+     }
+ 
+     /* Create and map RAM frontend */
+@@ -1022,17 +1149,22 @@
+                              slavio_irq[5]);
+     }
+ 
+-    if (hwdef->dbri_base) {
++    /* NS33: the stub DBRI makes OBP build a nameless SBus slot-e node */
++    if (hwdef->dbri_base && !getenv("QEMU_SUN4M_NO_DBRI")) {
+         /* ISDN chip with attached CS4215 audio codec */
+-        /* prom space */
+-        create_unimplemented_device("sun-DBRI.prom",
+-                                    hwdef->dbri_base + 0x1000, 0x30);
++        /*
++         * prom space: OBP reads FCode here.  The old all-zero stub made OBP
++         * build a nameless SBus node that NEXTSTEP's autoconfig panics on,
++         * so give it a minimal FCode program that names the device.
++         */
++        dbri_prom_init(hwdef->dbri_base + 0x1000);
+         /* reg space */
+-        create_unimplemented_device("sun-DBRI",
+-                                    hwdef->dbri_base + 0x10000, 0x100);
++        sysbus_create_simple("sun4m-dbri", hwdef->dbri_base + 0x10000,
++                             slavio_irq[13]);   /* SBus level 7 */
+     }
+ 
+-    if (hwdef->bpp_base) {
++    /* NS33: NEXTSTEP 3.3 SPARC panics on the half-probed SUNW,bpp node */
++    if (hwdef->bpp_base && !getenv("QEMU_SUN4M_NO_BPP")) {
+         /* parallel port */
+         create_unimplemented_device("sun-bpp", hwdef->bpp_base, 0x20);
+     }

@@ -1,0 +1,53 @@
+--- a/hw/hppa/machine.c
++++ b/hw/hppa/machine.c
+@@ -73,6 +73,36 @@
+     .notify = hppa_powerdown_req
+ };
+ 
++/*
++ * Broadcast I/O command register (COMMAND_GLOBAL, 0xfffe0030).  Writing
++ * CMD_RESET (5) resets the whole machine; NEXTSTEP reboots this way.
++ */
++#define HPPA_COMMAND_GLOBAL     0xfffe0030
++#define HPPA_CMD_RESET          5
++
++static uint64_t hppa_cmd_global_read(void *opaque, hwaddr addr, unsigned size)
++{
++    return 0;
++}
++
++static void hppa_cmd_global_write(void *opaque, hwaddr addr,
++                                  uint64_t val, unsigned size)
++{
++    if (val == HPPA_CMD_RESET) {
++        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
++    }
++}
++
++static const MemoryRegionOps hppa_cmd_global_ops = {
++    .read = hppa_cmd_global_read,
++    .write = hppa_cmd_global_write,
++    .endianness = DEVICE_BIG_ENDIAN,
++    .valid.min_access_size = 1,
++    .valid.max_access_size = 4,
++    .impl.min_access_size = 4,
++    .impl.max_access_size = 4,
++};
++
+ /* Fallback for unassigned PCI I/O operations.  Avoids MCHK.  */
+ static uint64_t ignore_read(void *opaque, hwaddr addr, unsigned size)
+ {
+@@ -342,6 +372,13 @@
+                               translate(NULL, CPU_HPA + i * 0x1000 + 0x500),
+                               cflush);
+     }
++
++    /* Global broadcast command register (reset) */
++    cpu_region = g_new(MemoryRegion, 1);
++    memory_region_init_io(cpu_region, NULL, &hppa_cmd_global_ops, NULL,
++                          "cmd-global", 4);
++    memory_region_add_subregion(addr_space, translate(NULL, HPPA_COMMAND_GLOBAL),
++                                cpu_region);
+ 
+     /* RTC and DebugOutputPort on CPU #0 */
+     cpu_region = g_new(MemoryRegion, 1);

@@ -1,0 +1,135 @@
+--- a/hw/display/artist.c
++++ b/hw/display/artist.c
+@@ -37,6 +37,7 @@
+ 
+ struct ARTISTState {
+     SysBusDevice parent_obj;
++    bool rgb332;        /* frame buffer holds 3-3-2 colour from RGB writes */
+ 
+     QemuConsole *con;
+     MemoryRegion vram_mem;
+@@ -235,16 +236,27 @@
+     if (start + size <= buf->size) {
+         memory_region_set_dirty(&buf->mr, start, size);
+     }
++}
++
++/*
++ * Bitmap 0 (application buffer 0, used by NEXTSTEP) and bitmap 1 both
++ * refer to the 8-bit image planes we emulate as ARTIST_BUFFER_AP; there is
++ * no separate buffer 0, and touching its empty memory region crashes.
++ */
++static int artist_bufidx(uint32_t bm_access)
++{
++    int idx = (bm_access >> 12) & 0x0f;
++    return idx == 0 ? ARTIST_BUFFER_AP : idx;
+ }
+ 
+ static int vram_write_bufidx(ARTISTState *s)
+ {
+-    return (s->dst_bm_access >> 12) & 0x0f;
++    return artist_bufidx(s->dst_bm_access);
+ }
+ 
+ static int vram_read_bufidx(ARTISTState *s)
+ {
+-    return (s->src_bm_access >> 12) & 0x0f;
++    return artist_bufidx(s->src_bm_access);
+ }
+ 
+ static struct vram_buffer *vram_read_buffer(ARTISTState *s)
+@@ -799,6 +811,26 @@
+     memory_region_set_dirty(&buf->mr, offset, pix_count);
+ }
+ 
++/*
++ * Artist has 8 image planes.  NEXTSTEP drives it as a 24-bit display:
++ * the hardware reduces each 0x00RRGGBB pixel to a 3-3-2 colour index,
++ * and the driver loads a matching 3-3-2 colour map.
++ */
++static uint8_t artist_rgb_to_332(uint32_t rgb)
++{
++    return ((rgb >> 16) & 0xe0) | ((rgb >> 11) & 0x1c) | ((rgb >> 6) & 0x03);
++}
++
++static uint32_t artist_332_to_rgb(uint8_t idx)
++{
++    /* Replicate the high bits so full intensity maps to 0xff. */
++    uint32_t r = idx >> 5, g = (idx >> 2) & 7, b = idx & 3;
++    r = (r << 5) | (r << 2) | (r >> 1);
++    g = (g << 5) | (g << 2) | (g >> 1);
++    b = b * 0x55;
++    return (r << 16) | (g << 8) | b;
++}
++
+ static int get_vram_offset(ARTISTState *s, struct vram_buffer *buf,
+                            int pos, int posy)
+ {
+@@ -819,6 +851,18 @@
+     case 0x3ba0:
+     case 0xbbe0:
+         artist_vram_write4(s, buf, pos, bswap32(data));
++        pos += 4;
++        break;
++
++    case 0xbba0: /* NEXTSTEP: one 24-bit RGB pixel per word, X/Y address */
++        if (size == 4) {
++            int off = get_vram_offset(s, buf, pos >> 2, posy);
++            s->rgb332 = true;
++            artist_rop8(s, buf, off, artist_rgb_to_332(data));
++            if (off < buf->size) {
++                memory_region_set_dirty(&buf->mr, off, 1);
++            }
++        }
+         pos += 4;
+         break;
+ 
+@@ -894,6 +938,10 @@
+     case 0x13a0:
+     case 0x2ea0:
+         val = bswap32(*(uint32_t *)(buf->data + offset));
++        break;
++
++    case 0xbba0:
++        val = offset < buf->size ? artist_332_to_rgb(buf->data[offset]) : 0;
+         break;
+ 
+     default:
+@@ -1170,9 +1218,17 @@
+         break;
+ 
+     case 0x100000:
+-    case 0x300000:
+     case 0x300004:
+     case 0x380000:
++        break;
++
++    case 0x300000:
++        /*
++         * Free FIFO slots.  NEXTSTEP's HPPANGLEFrameBuffer driver waits for
++         * at least 2 before each colour-map write; we don't emulate the
++         * FIFO, so always report it as having room (like FIFO1/FIFO2).
++         */
++        val = 0x10;
+         break;
+ 
+     case FIFO1:
+@@ -1304,6 +1360,18 @@
+         return;
+     }
+ 
++    if (s->rgb332) {
++        /*
++         * Direct-colour use (NEXTSTEP): the guest loads the colour map as
++         * a per-channel gamma ramp for 24-bit RGB, which applied to the
++         * 3-3-2 index would show grey.  Decode the colour directly.
++         */
++        for (x = 0; x < s->width; x++) {
++            *data++ = artist_332_to_rgb(*src++);
++        }
++        return;
++    }
++
+     cmap = (uint32_t *)(s->vram_buffer[ARTIST_BUFFER_CMAP].data + 0x400);
+ 
+     for (x = 0; x < s->width; x++) {

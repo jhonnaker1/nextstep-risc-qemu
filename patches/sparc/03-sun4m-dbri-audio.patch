@@ -1,0 +1,1050 @@
+--- /dev/null
++++ b/hw/sparc/sun4m_dbri.c
+@@ -0,0 +1,1038 @@
++/*
++ * AT&T T5900FC / T7259 "DBRI" (Dual Basic Rate ISDN Interface) with an
++ * attached Crystal CS4215 audio codec, as found on the SPARCstation 10/20.
++ *
++ * Only what audio needs is emulated: the command queue, the interrupt
++ * queue, the CHI (concentration highway) time slots, long (DMA) pipes in
++ * transparent mode, short fixed-data pipes, and the CS4215 in control and
++ * data mode.  The ISDN TE/NT interfaces and HDLC are not emulated.
++ *
++ * References: AT&T T7259 data sheet, Linux sound/sparc/dbri.c, NetBSD
++ * sys/dev/sbus/dbri.c, Crystal CS4215 data sheet.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include <math.h>
++#include "qapi/error.h"
++#include "qemu/timer.h"
++#include "qemu/audio.h"
++#include "hw/core/irq.h"
++#include "hw/core/sysbus.h"
++#include "hw/sparc/sun4m_iommu.h"
++#include "system/dma.h"
++#include "qom/object.h"
++
++#define TYPE_SUN4M_DBRI "sun4m-dbri"
++OBJECT_DECLARE_SIMPLE_TYPE(DBRIState, SUN4M_DBRI)
++
++/* Registers (offsets as seen through the SBus "reg" property) */
++#define REG0    0x00    /* status and control */
++#define REG1    0x04    /* mode and interrupt */
++#define REG2    0x08    /* parallel I/O */
++#define REG3    0x0c    /* test */
++#define REG8    0x20    /* command queue pointer */
++#define REG9    0x24    /* interrupt queue pointer */
++
++#define R0_P    (1 << 15)
++#define R0_G    (1 << 14)
++#define R0_C    (1 << 4)
++#define R0_F    (1 << 3)
++#define R0_D    (1 << 2)
++#define R0_R    (1 << 0)
++#define R1_IR   (1 << 0)
++
++/* Commands */
++enum {
++    C_WAIT, C_PAUSE, C_JMP, C_IIQ, C_REX, C_SDP, C_CDP, C_DTS,
++    C_SSP, C_CHI, C_NT, C_TE, C_CDEC, C_TEST, C_CDM, C_RSVD
++};
++static const char *const cmd_names[16] = {
++    "WAIT", "PAUSE", "JMP", "IIQ", "REX", "SDP", "CDP", "DTS",
++    "SSP", "CHI", "NT", "TE", "CDEC", "TEST", "CDM", "RSVD"
++};
++#define CMD_I   (1u << 27)
++
++/* SDP fields */
++#define SDP_IRM(v)      (((v) >> 18) & 3)
++#define SDP_EOL         (1u << 17)
++#define SDP_MODE(v)     (((v) >> 13) & 7)
++#define SDP_TO_SER      (1u << 12)
++#define SDP_MSB         (1u << 11)
++#define SDP_P           (1u << 10)
++#define SDP_C           (1u << 7)
++#define MODE_MEM        0
++#define MODE_FIXED      6
++
++/* DTS fields */
++#define DTS_VI          (1u << 17)
++#define DTS_VO          (1u << 16)
++#define DTS_INS         (1u << 15)
++#define TS_LEN(v)       (((v) >> 24) & 0xff)
++#define TS_CYCLE(v)     (((v) >> 14) & 0x3ff)
++#define TS_MODE(v)      (((v) >> 10) & 7)
++#define TS_NEXT(v)      ((v) & 0x1f)
++#define TS_ANCHOR       7
++
++/* Interrupt codes and channels */
++#define I_BRDY  1
++#define I_MINT  2
++#define I_EOL   5
++#define I_CMDI  6
++#define I_XCMP  8
++#define I_SBRI  9
++#define I_FXDT  10
++#define I_CHIL  11
++#define I_UNDR  15
++#define CH_TE   32
++#define CH_NT   34
++#define CH_CHI  36
++#define CH_CMD  38
++
++/* Descriptor bits */
++#define TD_F    (1u << 31)
++#define TD_B    (1u << 15)
++#define TD_M    (1u << 14)
++#define TD_TBC  1
++#define RD_F    (1u << 31)
++#define RD_C    (1u << 30)
++#define RD_B    (1u << 15)
++#define RD_M    (1u << 14)
++
++#define NPIPES      32
++#define ANCHOR      16
++#define CHUNK       256
++#define RING_FRAMES 16384
++#define TICK_NS     (2 * SCALE_MS)
++
++typedef struct DBRIPipe {
++    uint32_t sdp;               /* SDP command word (low 27 bits) */
++    bool in_valid, out_valid;
++    uint32_t in_tsd, out_tsd;
++    uint8_t next_in, next_out;
++    uint32_t fixed_out;         /* SSP data */
++    uint32_t last_in;           /* last fixed value received */
++    bool last_in_valid;
++    uint32_t last_reported;
++    bool reported_valid;
++    /* long pipe DMA */
++    uint32_t desc;              /* current descriptor, 0 = none */
++    uint32_t last_desc;         /* descriptor that held the NULL NDA */
++    bool loaded;
++    uint32_t w1, ba, nda, w4;
++    uint32_t cnt, pos;
++    uint8_t chunk[CHUNK];
++    uint32_t chunk_base, chunk_len;
++    uint8_t last[4];          /* last bytes sent, repeated at end of list */
++    uint32_t last_idx;
++} DBRIPipe;
++
++struct DBRIState {
++    SysBusDevice parent_obj;
++    MemoryRegion iomem;
++    qemu_irq irq;
++    AddressSpace *as;
++
++    uint32_t reg0, reg1, reg2, reg3, reg8, reg9;
++    uint32_t iq_base;
++    int iq_idx;
++    uint32_t chi, cdm, cdec;
++    DBRIPipe pipe[NPIPES];
++
++    /* CS4215 */
++    uint8_t ctrl[4];            /* control mode slots 1-4 */
++    uint8_t data[4];            /* data mode slots 5-8 */
++    bool codec_data_mode;
++
++    /* frame clock */
++    QEMUTimer *timer;
++    int64_t last_ns;
++    uint64_t frac;              /* frames * 1e9 remainder */
++    uint32_t frame_rate;
++
++    /* audio output */
++    AudioBackend *audio_be;
++    SWVoiceOut *voice;
++    uint32_t voice_rate;
++    int16_t ring[RING_FRAMES * 2];
++    uint32_t ring_r, ring_w;    /* frame indices, free-running */
++    bool debug;
++    /* debug statistics */
++    uint32_t st_frames, st_peak_in, st_peak_out, st_drained, st_dropped;
++    bool st_wait_sound;
++};
++
++#define DPRINTF(s, fmt, ...) do { \
++        if ((s)->debug) { \
++            fprintf(stderr, "DBRI %8lld " fmt "\n", \
++                    (long long)qemu_clock_get_ms(QEMU_CLOCK_REALTIME) % 100000000, \
++                    ## __VA_ARGS__); \
++        } \
++    } while (0)
++
++static void dbri_update_timer(DBRIState *s);
++
++/* ---------------------------------------------------------------- DMA */
++
++static uint32_t dma_rd32(DBRIState *s, uint32_t addr)
++{
++    uint32_t v = 0;
++    dma_memory_read(s->as, addr, &v, 4, MEMTXATTRS_UNSPECIFIED);
++    return be32_to_cpu(v);
++}
++
++static void dma_wr32(DBRIState *s, uint32_t addr, uint32_t val)
++{
++    uint32_t v = cpu_to_be32(val);
++    dma_memory_write(s->as, addr, &v, 4, MEMTXATTRS_UNSPECIFIED);
++}
++
++/* ----------------------------------------------------------- interrupts */
++
++static void dbri_intr(DBRIState *s, int chan, int code, uint32_t field)
++{
++    uint32_t word = 0x80000000u | (chan << 24) | (code << 20) |
++                    (field & 0xfffff);
++
++    if (!s->iq_base) {
++        return;
++    }
++    DPRINTF(s, "intr chan %d code %d field %05x -> %08x[%d]",
++            chan, code, field & 0xfffff, s->iq_base, s->iq_idx);
++    dma_wr32(s, s->iq_base + 4 * s->iq_idx, word);
++    if (++s->iq_idx == 64) {
++        s->iq_base = dma_rd32(s, s->iq_base);
++        s->reg9 = s->iq_base;
++        s->iq_idx = 1;
++    }
++    s->reg1 |= R1_IR;
++    qemu_irq_raise(s->irq);
++}
++
++/* ---------------------------------------------------------- long pipes */
++
++static void pipe_reset_dma(DBRIPipe *p)
++{
++    p->loaded = false;
++    p->chunk_len = 0;
++}
++
++static void pipe_load(DBRIState *s, int n)
++{
++    DBRIPipe *p = &s->pipe[n];
++
++    p->w1 = dma_rd32(s, p->desc);
++    p->ba = dma_rd32(s, p->desc + 4);
++    p->nda = dma_rd32(s, p->desc + 8);
++    p->w4 = dma_rd32(s, p->desc + 12);
++    p->pos = 0;
++    p->chunk_len = 0;
++    p->loaded = true;
++    if (p->sdp & SDP_TO_SER) {
++        p->cnt = (p->w1 >> 16) & 0x1fff;
++        if (p->w1 & TD_M) {
++            dbri_intr(s, n, I_MINT, p->desc);
++        }
++    } else {
++        p->cnt = p->w4 & 0x1fff;
++        if (p->w4 & RD_M) {
++            dbri_intr(s, n, I_MINT, p->desc);
++        }
++    }
++    if (s->debug) {
++        uint8_t buf[0x2000];
++        uint32_t sum = 0, nz = 0, len = MIN(p->cnt, sizeof(buf));
++        dma_memory_read(s->as, p->ba, buf, len, MEMTXATTRS_UNSPECIFIED);
++        for (uint32_t i = 0; i < len; i++) {
++            sum = sum * 31 + buf[i];
++            nz += buf[i] != 0;
++        }
++        DPRINTF(s, "pipe %d desc %08x: %08x %08x %08x %08x sum %08x nz %u",
++                n, p->desc, p->w1, p->ba, p->nda, p->w4, sum, nz);
++    }
++}
++
++/* Move on to the next descriptor after finishing the current one. */
++static void pipe_advance(DBRIState *s, int n)
++{
++    DBRIPipe *p = &s->pipe[n];
++
++    /* the DBRI reads NDA when it finishes a descriptor, not when it opens it */
++    p->nda = dma_rd32(s, p->desc + 8);
++    p->loaded = false;
++    if (p->nda) {
++        p->desc = p->nda;
++        return;
++    }
++    p->last_desc = p->desc;
++    p->desc = 0;
++    DPRINTF(s, "pipe %d end of list at %08x", n, p->last_desc);
++    if (p->sdp & SDP_EOL) {
++        dbri_intr(s, n, I_EOL, p->last_desc + 8);
++    }
++}
++
++static void rx_flush(DBRIState *s, DBRIPipe *p)
++{
++    if (p->chunk_len) {
++        dma_memory_write(s->as, p->ba + p->chunk_base, p->chunk,
++                         p->chunk_len, MEMTXATTRS_UNSPECIFIED);
++        p->chunk_len = 0;
++    }
++}
++
++static uint8_t pipe_tx_byte(DBRIState *s, int n)
++{
++    DBRIPipe *p = &s->pipe[n];
++    int guard = 64;
++
++    while (p->desc && guard--) {
++        if (!p->loaded) {
++            pipe_load(s, n);
++        }
++        if (p->pos < p->cnt) {
++            uint8_t b;
++            if (p->pos >= p->chunk_base + p->chunk_len ||
++                p->pos < p->chunk_base || !p->chunk_len) {
++                p->chunk_base = p->pos;
++                p->chunk_len = MIN(CHUNK, p->cnt - p->pos);
++                dma_memory_read(s->as, p->ba + p->pos, p->chunk,
++                                p->chunk_len, MEMTXATTRS_UNSPECIFIED);
++            }
++            b = p->chunk[p->pos - p->chunk_base];
++            p->pos++;
++            p->last[p->last_idx++ & 3] = b;
++            if (p->pos >= p->cnt) {
++                /*
++                 * buffer done: status, interrupt, next descriptor.  The XCMP
++                 * field carries the TD address (low 20 bits) like BRDY and
++                 * MINT; NEXTSTEP's driver uses it to find the finished buffer.
++                 */
++                dma_wr32(s, p->desc + 12, TD_TBC);
++                if ((p->w1 & TD_F) && (p->w1 & TD_B)) {
++                    dbri_intr(s, n, I_XCMP, p->desc);
++                }
++                pipe_advance(s, n);
++            }
++            return b;
++        }
++        /* empty buffer */
++        dma_wr32(s, p->desc + 12, TD_TBC);
++        if ((p->w1 & TD_F) && (p->w1 & TD_B)) {
++            dbri_intr(s, n, I_XCMP, p->desc);
++        }
++        pipe_advance(s, n);
++    }
++    /* end of list: repeat the last bytes (one whole 32-bit sample frame) */
++    return p->last[p->last_idx++ & 3];
++}
++
++static void pipe_rx_byte(DBRIState *s, int n, uint8_t b)
++{
++    DBRIPipe *p = &s->pipe[n];
++
++    if (!p->desc) {
++        return;
++    }
++    if (!p->loaded) {
++        pipe_load(s, n);
++        p->chunk_base = 0;
++    }
++    if (p->cnt == 0) {
++        pipe_advance(s, n);
++        return;
++    }
++    if (p->chunk_len == CHUNK) {
++        rx_flush(s, p);
++        p->chunk_base = p->pos;
++    }
++    if (p->chunk_len == 0) {
++        p->chunk_base = p->pos;
++    }
++    p->chunk[p->chunk_len++] = b;
++    p->pos++;
++    if (p->pos >= p->cnt) {
++        rx_flush(s, p);
++        dma_wr32(s, p->desc, RD_F | RD_C | (p->pos << 16));
++        if (p->w4 & RD_B) {
++            dbri_intr(s, n, I_BRDY, p->desc);
++        }
++        pipe_advance(s, n);
++    }
++}
++
++/* ------------------------------------------------------------- CS4215 */
++
++static const uint32_t cs4215_rates[2][8] = {
++    { 8000, 16000, 27429, 32000, 8000, 8000, 48000, 9600 },
++    { 5512, 11025, 18900, 22050, 37800, 44100, 33075, 6615 },
++};
++
++static uint32_t cs4215_rate(DBRIState *s)
++{
++    int xtal = (s->ctrl[2] >> 4) & 7;
++    int idx = (s->ctrl[1] >> 3) & 7;
++
++    return cs4215_rates[xtal == 2 ? 1 : 0][idx];
++}
++
++static int16_t ulaw_dec(uint8_t u)
++{
++    int t;
++    u = ~u;
++    t = ((u & 0x0f) << 3) + 0x84;
++    t <<= (u & 0x70) >> 4;
++    return (u & 0x80) ? (0x84 - t) : (t - 0x84);
++}
++
++static int16_t alaw_dec(uint8_t a)
++{
++    int t, seg;
++    a ^= 0x55;
++    t = (a & 0x0f) << 4;
++    seg = (a & 0x70) >> 4;
++    if (seg == 0) {
++        t += 8;
++    } else {
++        t = (t + 0x108) << (seg - 1);
++    }
++    return (a & 0x80) ? t : -t;
++}
++
++static int16_t cs4215_sample(int fmt, const uint8_t *slot)
++{
++    switch (fmt) {
++    case 0: return (int16_t)((slot[0] << 8) | slot[1]);
++    case 1: return ulaw_dec(slot[0]);
++    case 2: return alaw_dec(slot[0]);
++    default: return (int16_t)((slot[0] - 0x80) << 8);
++    }
++}
++
++/*
++ * Output attenuation in 1.5 dB steps, as a Q15 factor.  The SS-20 feeds the
++ * codec into a speaker amplifier, and NEXTSTEP's loudest setting is 15 steps
++ * (-22.5 dB); stand in for the amplifier by treating that as full level.
++ * DBRI_GAIN_OFFSET changes the number of steps of make-up gain.
++ */
++static int32_t cs4215_gain(int att)
++{
++    static int32_t tab[64];
++    if (!tab[0]) {
++        const char *e = getenv("DBRI_GAIN_OFFSET");
++        int off = e ? atoi(e) : 15;
++        for (int i = 0; i < 64; i++) {
++            int a = MAX(i - off, 0);
++            tab[i] = (int32_t)(32768.0 * pow(10.0, -1.5 * a / 20.0));
++        }
++        tab[63] = 0;
++    }
++    return tab[att & 63];
++}
++
++static void dbri_audio_cb(void *opaque, int avail)
++{
++    DBRIState *s = opaque;
++
++    while (avail >= 4 && s->ring_r != s->ring_w) {
++        uint32_t idx = s->ring_r % RING_FRAMES;
++        uint32_t n = MIN(s->ring_w - s->ring_r, RING_FRAMES - idx);
++        size_t w;
++
++        n = MIN(n, (uint32_t)avail / 4);
++        w = audio_be_write(s->audio_be, s->voice, &s->ring[idx * 2], n * 4);
++        if (w == 0) {
++            break;
++        }
++        s->ring_r += w / 4;
++        s->st_drained += w / 4;
++        avail -= w;
++    }
++}
++
++static void dbri_audio_open(DBRIState *s, uint32_t rate)
++{
++    struct audsettings as;
++
++    if (!s->audio_be) {
++        Error *err = NULL;
++        s->audio_be = audio_be_by_name("snd0", NULL);
++        if (!s->audio_be) {
++            s->audio_be = audio_get_default_audio_be(&err);
++        }
++        error_free(err);
++        if (!s->audio_be) {
++            return;
++        }
++    }
++    if (s->voice && s->voice_rate == rate) {
++        return;
++    }
++    as.freq = rate;
++    as.nchannels = 2;
++    as.fmt = AUDIO_FORMAT_S16;
++    as.big_endian = HOST_BIG_ENDIAN;
++    s->voice = audio_be_open_out(s->audio_be, s->voice, "dbri", s,
++                                 dbri_audio_cb, &as);
++    s->voice_rate = rate;
++    s->ring_r = s->ring_w = 0;
++    DPRINTF(s, "audio voice %u Hz -> %p", rate, (void *)s->voice);
++    if (s->voice) {
++        audio_be_set_active_out(s->audio_be, s->voice, true);
++    }
++}
++
++/* The codec takes one frame from the DBRI and returns one. */
++static void cs4215_frame(DBRIState *s, const uint8_t *in, uint8_t *out)
++{
++    memset(out, 0, 32);
++    if (!s->codec_data_mode) {
++        /* control mode: slots 1-4 written, echoed; slot 7 = revision */
++        memcpy(s->ctrl, in, 4);
++        memcpy(out, in, 4);
++        out[6] = 0x02;          /* revision E */
++        return;
++    }
++
++    /* data mode: slots 1-4 audio, slots 5-8 output/input settings */
++    memcpy(s->data, in + 4, 4);
++    int fmt = s->ctrl[1] & 3;
++    bool stereo = s->ctrl[1] & 4;
++    int16_t l, r;
++
++    l = cs4215_sample(fmt, in);
++    r = stereo ? cs4215_sample(fmt, in + 2) : l;
++    s->st_peak_in = MAX(s->st_peak_in, (uint32_t)abs(l));
++    if (s->st_wait_sound && abs(l) > 64) {
++        s->st_wait_sound = false;
++        DPRINTF(s, "first audible sample (%d), ring %u", l,
++                s->ring_w - s->ring_r);
++    }
++    if (!(s->data[0] & 0xc0) && !(s->data[1] & 0x40)) {
++        l = r = 0;              /* no output enabled */
++    } else {
++        l = MIN(MAX((l * cs4215_gain(s->data[0] & 63)) >> 15, -32768), 32767);
++        r = MIN(MAX((r * cs4215_gain(s->data[1] & 63)) >> 15, -32768), 32767);
++    }
++    s->st_peak_out = MAX(s->st_peak_out, (uint32_t)abs(l));
++    if (s->voice && s->ring_w - s->ring_r < RING_FRAMES) {
++        uint32_t idx = s->ring_w % RING_FRAMES;
++        s->ring[idx * 2] = l;
++        s->ring[idx * 2 + 1] = r;
++        s->ring_w++;
++    } else {
++        s->st_dropped++;
++    }
++    if (s->debug && ++s->st_frames >= s->frame_rate) {
++        DPRINTF(s, "stats: %u frames, peak in %u out %u, att %d/%d en %02x/%02x, "
++                "ring %u, drained %u, dropped %u", s->st_frames,
++                s->st_peak_in, s->st_peak_out, s->data[0] & 63,
++                s->data[1] & 63, s->data[0] & 0xc0, s->data[1] & 0xc0,
++                s->ring_w - s->ring_r, s->st_drained, s->st_dropped);
++        s->st_frames = s->st_peak_in = s->st_peak_out = 0;
++        s->st_drained = s->st_dropped = 0;
++    }
++
++    /* ADC: silence in the selected format; settings echoed, ADI clear */
++    uint8_t sil = fmt == 1 ? 0xff : fmt == 2 ? 0xd5 : fmt == 3 ? 0x80 : 0;
++    memset(out, sil, 4);
++    memcpy(out + 4, s->data, 4);
++    out[5] &= ~0x80;
++}
++
++/* ------------------------------------------------------------ CHI frames */
++
++static inline void put_bit(uint8_t *f, int pos, int v)
++{
++    if (v) {
++        f[pos >> 3] |= 0x80 >> (pos & 7);
++    } else {
++        f[pos >> 3] &= ~(0x80 >> (pos & 7));
++    }
++}
++
++static inline int get_bit(const uint8_t *f, int pos)
++{
++    return (f[pos >> 3] >> (7 - (pos & 7))) & 1;
++}
++
++static int dbri_frame_bits(DBRIState *s)
++{
++    if (s->codec_data_mode) {
++        return 64 << ((s->ctrl[2] >> 2) & 3);
++    }
++    int chicm = (s->chi >> 16) & 0xff;
++    int bpf = s->chi & 0x7ff;
++    if (chicm >= 3 && 1536 / chicm <= 256) {
++        return 1536 / chicm;    /* 12.288 MHz / CHICM per 8 kHz frame */
++    }
++    return (bpf >= 8 && bpf <= 256) ? (bpf & ~7) : 128;
++}
++
++static void dbri_report_fixed(DBRIState *s, int n, uint32_t val)
++{
++    DBRIPipe *p = &s->pipe[n];
++    int irm = SDP_IRM(p->sdp);
++    bool report = false;
++
++    switch (irm) {
++    case 1:     /* second time in a row */
++        report = p->last_in_valid && p->last_in == val &&
++                 !(p->reported_valid && p->last_reported == val);
++        break;
++    case 2:     /* any change */
++        report = !(p->reported_valid && p->last_reported == val);
++        break;
++    case 3:     /* every value */
++        report = true;
++        break;
++    }
++    p->last_in = val;
++    p->last_in_valid = true;
++    if (report) {
++        p->last_reported = val;
++        p->reported_valid = true;
++        dbri_intr(s, n, I_FXDT, val);
++    }
++}
++
++static void dbri_frame(DBRIState *s)
++{
++    uint8_t fo[32], fi[32];
++    int bits = dbri_frame_bits(s);
++    int n, guard;
++
++    memset(fo, 0xff, sizeof(fo));
++
++    /* DBRI -> codec */
++    for (n = s->pipe[ANCHOR].next_out, guard = 0;
++         n != ANCHOR && guard < NPIPES; n = s->pipe[n].next_out, guard++) {
++        DBRIPipe *p = &s->pipe[n];
++        int len = TS_LEN(p->out_tsd), cyc = TS_CYCLE(p->out_tsd) % bits;
++        int i;
++
++        if (!p->out_valid) {
++            break;
++        }
++        if (n >= 16) {
++            uint32_t d = p->fixed_out;
++            for (i = 0; i < len && i < 32; i++) {
++                put_bit(fo, (cyc + i) % bits, (d >> i) & 1);
++            }
++        } else if (SDP_MODE(p->sdp) == MODE_MEM && (p->sdp & SDP_TO_SER)) {
++            for (i = 0; i + 8 <= len; i += 8) {
++                uint8_t b = pipe_tx_byte(s, n);
++                for (int k = 0; k < 8; k++) {
++                    int bit = (p->sdp & SDP_MSB) ? (b >> (7 - k)) & 1
++                                                 : (b >> k) & 1;
++                    put_bit(fo, (cyc + i + k) % bits, bit);
++                }
++            }
++        }
++    }
++
++    cs4215_frame(s, fo, fi);
++
++    /* codec -> DBRI */
++    for (n = s->pipe[ANCHOR].next_in, guard = 0;
++         n != ANCHOR && guard < NPIPES; n = s->pipe[n].next_in, guard++) {
++        DBRIPipe *p = &s->pipe[n];
++        int len = TS_LEN(p->in_tsd), cyc = TS_CYCLE(p->in_tsd) % bits;
++        int i;
++
++        if (!p->in_valid) {
++            break;
++        }
++        if (n >= 16 && SDP_MODE(p->sdp) == MODE_FIXED) {
++            uint32_t v = 0;
++            for (i = 0; i < len && i < 32; i++) {
++                v |= (uint32_t)get_bit(fi, (cyc + i) % bits) << i;
++            }
++            dbri_report_fixed(s, n, v);
++        } else if (n < 16 && SDP_MODE(p->sdp) == MODE_MEM &&
++                   !(p->sdp & SDP_TO_SER)) {
++            for (i = 0; i + 8 <= len; i += 8) {
++                uint8_t b = 0;
++                for (int k = 0; k < 8; k++) {
++                    int bit = get_bit(fi, (cyc + i + k) % bits);
++                    if (p->sdp & SDP_MSB) {
++                        b |= bit << (7 - k);
++                    } else {
++                        b |= bit << k;
++                    }
++                }
++                pipe_rx_byte(s, n, b);
++            }
++        }
++    }
++}
++
++static bool dbri_running(DBRIState *s)
++{
++    return (s->reg0 & R0_C) && !(s->reg0 & (R0_D | R0_R)) &&
++           s->pipe[ANCHOR].out_valid;
++}
++
++static void dbri_tick(void *opaque)
++{
++    DBRIState *s = opaque;
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    uint64_t frames;
++
++    if (!dbri_running(s)) {
++        return;
++    }
++    s->frac += (uint64_t)(now - s->last_ns) * s->frame_rate;
++    s->last_ns = now;
++    frames = s->frac / NANOSECONDS_PER_SECOND;
++    s->frac %= NANOSECONDS_PER_SECOND;
++    if (frames > s->frame_rate / 10) {
++        frames = s->frame_rate / 10;  /* after a pause, don't catch up */
++    }
++    while (frames--) {
++        dbri_frame(s);
++    }
++    timer_mod(s->timer, now + TICK_NS);
++}
++
++static void dbri_update_timer(DBRIState *s)
++{
++    uint32_t rate;
++    bool data_mode = (s->reg2 & 0x80) ? (s->reg2 & 0x08) : true;
++
++    if (data_mode != s->codec_data_mode) {
++        s->codec_data_mode = data_mode;
++        DPRINTF(s, "codec %s mode, ctrl %02x %02x %02x %02x",
++                data_mode ? "data" : "control",
++                s->ctrl[0], s->ctrl[1], s->ctrl[2], s->ctrl[3]);
++    }
++    rate = s->codec_data_mode ? cs4215_rate(s) : 8000;
++    if (s->codec_data_mode && dbri_running(s)) {
++        dbri_audio_open(s, rate);
++    }
++    if (rate != s->frame_rate) {
++        s->frame_rate = rate;
++        s->frac = 0;
++    }
++    if (dbri_running(s)) {
++        if (!timer_pending(s->timer)) {
++            s->last_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++            s->frac = 0;
++            timer_mod(s->timer, s->last_ns + TICK_NS);
++        }
++    } else {
++        timer_del(s->timer);
++    }
++}
++
++/* ------------------------------------------------------------- commands */
++
++static void dbri_dts(DBRIState *s, uint32_t cmd, uint32_t tin, uint32_t tout)
++{
++    int n = cmd & 0x1f;
++    int prev_in = (cmd >> 10) & 0x1f, prev_out = (cmd >> 5) & 0x1f;
++    DBRIPipe *p = &s->pipe[n];
++
++    if (cmd & DTS_VI) {
++        if (cmd & DTS_INS) {
++            p->in_valid = true;
++            p->in_tsd = tin;
++            p->next_in = TS_NEXT(tin);
++            if (TS_MODE(tin) != TS_ANCHOR || n != ANCHOR) {
++                s->pipe[prev_in].next_in = n;
++            }
++        } else {
++            s->pipe[prev_in].next_in = TS_NEXT(tin);
++            p->in_valid = false;
++        }
++    }
++    if (cmd & DTS_VO) {
++        if (cmd & DTS_INS) {
++            p->out_valid = true;
++            p->out_tsd = tout;
++            p->next_out = TS_NEXT(tout);
++            if (TS_MODE(tout) != TS_ANCHOR || n != ANCHOR) {
++                s->pipe[prev_out].next_out = n;
++            }
++        } else {
++            s->pipe[prev_out].next_out = TS_NEXT(tout);
++            p->out_valid = false;
++        }
++    }
++}
++
++static void dbri_sdp(DBRIState *s, uint32_t cmd, uint32_t ptr)
++{
++    int n = cmd & 0x1f;
++    DBRIPipe *p = &s->pipe[n];
++
++    p->sdp = cmd & 0x07ffffff;
++    if (cmd & SDP_C) {
++        pipe_reset_dma(p);
++        p->last_in_valid = false;
++        p->reported_valid = false;
++        if (!(cmd & SDP_P)) {
++            p->desc = 0;
++        }
++    }
++    if (cmd & SDP_P) {
++        pipe_reset_dma(p);
++        s->st_wait_sound = ptr && (cmd & SDP_TO_SER);
++        p->desc = ptr;
++        p->last_desc = 0;
++    }
++}
++
++static void dbri_run(DBRIState *s)
++{
++    int budget = 4096;
++
++    while ((s->reg0 & R0_P) && budget--) {
++        uint32_t pc = s->reg8;
++        uint32_t cmd = dma_rd32(s, pc);
++        int op = cmd >> 28;
++        uint32_t a1 = 0, a2 = 0;
++        int len = 1;
++
++        switch (op) {
++        case C_JMP: case C_IIQ: case C_SDP: case C_SSP:
++            len = 2;
++            a1 = dma_rd32(s, pc + 4);
++            break;
++        case C_DTS:
++            len = 3;
++            a1 = dma_rd32(s, pc + 4);
++            a2 = dma_rd32(s, pc + 8);
++            break;
++        }
++        DPRINTF(s, "cmd %08x: %-5s %08x %08x %08x", pc, cmd_names[op],
++                cmd, a1, a2);
++        if (cmd & CMD_I) {
++            dbri_intr(s, CH_CMD, I_CMDI, (op << 16) | (cmd & 0xffff));
++        }
++
++        switch (op) {
++        case C_WAIT:
++            s->reg0 &= ~R0_P;   /* REG8 keeps pointing at the WAIT */
++            continue;
++        case C_JMP:
++            s->reg8 = a1;
++            continue;
++        case C_IIQ:
++            s->iq_base = a1;
++            s->iq_idx = 1;
++            s->reg9 = a1;
++            break;
++        case C_SDP:
++            dbri_sdp(s, cmd, a1);
++            break;
++        case C_CDP: {
++            DBRIPipe *p = &s->pipe[cmd & 0x1f];
++            if (!p->desc && p->last_desc) {
++                uint32_t nda = dma_rd32(s, p->last_desc + 8);
++                if (nda) {
++                    p->desc = nda;
++                    p->loaded = false;
++                    p->last_desc = 0;
++                }
++            }
++            break;
++        }
++        case C_DTS:
++            dbri_dts(s, cmd, a1, a2);
++            break;
++        case C_SSP:
++            s->pipe[cmd & 0x1f].fixed_out = a1;
++            break;
++        case C_CHI:
++            s->chi = cmd;
++            if (cmd & (1 << 15)) {
++                dbri_intr(s, CH_CHI, I_CHIL, 0);
++            }
++            break;
++        case C_NT: case C_TE:
++            if (cmd & (1 << 15)) {
++                dbri_intr(s, op == C_NT ? CH_NT : CH_TE, I_SBRI, 0);
++            }
++            break;
++        case C_CDEC:
++            s->cdec = cmd;
++            break;
++        case C_CDM:
++            s->cdm = cmd;
++            break;
++        default:        /* PAUSE, REX, TEST: nothing to do */
++            break;
++        }
++        s->reg8 = pc + 4 * len;
++    }
++    dbri_update_timer(s);
++}
++
++/* ------------------------------------------------------------ registers */
++
++static void dbri_soft_reset(DBRIState *s)
++{
++    int i;
++
++    timer_del(s->timer);
++    s->reg0 = R0_G | R0_F;
++    s->reg1 = s->reg2 = s->reg3 = 0;
++    s->iq_base = 0;
++    s->iq_idx = 1;
++    s->chi = s->cdm = s->cdec = 0;
++    memset(s->pipe, 0, sizeof(s->pipe));
++    for (i = 0; i < NPIPES; i++) {
++        s->pipe[i].next_in = s->pipe[i].next_out = ANCHOR;
++    }
++    s->codec_data_mode = true;
++    qemu_irq_lower(s->irq);
++}
++
++static uint64_t dbri_read(void *opaque, hwaddr addr, unsigned size)
++{
++    DBRIState *s = opaque;
++    uint32_t val = 0;
++
++    switch (addr & 0xff) {
++    case REG0:
++        val = s->reg0;
++        break;
++    case REG1:
++        val = s->reg1;
++        s->reg1 &= ~0x1f;
++        qemu_irq_lower(s->irq);
++        break;
++    case REG2: {
++        /* unenabled pins float: PIO2 high = on-board CS4215 present */
++        uint32_t pins = 0x0e;
++        int i;
++        for (i = 0; i < 4; i++) {
++            if (s->reg2 & (0x10 << i)) {
++                pins = (pins & ~(1 << i)) | (s->reg2 & (1 << i));
++            }
++        }
++        val = (s->reg2 & 0xf0) | pins;
++        break;
++    }
++    case REG3:
++        val = s->reg3;
++        break;
++    case REG8:
++        val = s->reg8;
++        break;
++    case REG9:
++        val = s->reg9;
++        break;
++    }
++    DPRINTF(s, "read  %02x -> %08x", (int)addr, val);
++    return val;
++}
++
++static void dbri_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
++{
++    DBRIState *s = opaque;
++
++    DPRINTF(s, "write %02x <- %08x", (int)addr, (uint32_t)val);
++    switch (addr & 0xff) {
++    case REG0:
++        if (val & R0_R) {
++            dbri_soft_reset(s);
++            return;
++        }
++        s->reg0 = val & 0xf0fe;
++        if (s->reg0 & R0_P) {
++            dbri_run(s);
++        } else {
++            dbri_update_timer(s);
++        }
++        break;
++    case REG1:
++        s->reg1 = (s->reg1 & 0x1f) | (val & 0x100);
++        break;
++    case REG2:
++        s->reg2 = val & 0xff;
++        dbri_update_timer(s);
++        break;
++    case REG3:
++        s->reg3 = val & 0xff;
++        break;
++    case REG8:
++        s->reg8 = val;
++        s->reg0 |= R0_P;
++        dbri_run(s);
++        break;
++    case REG9:
++        break;
++    }
++}
++
++static const MemoryRegionOps dbri_ops = {
++    .read = dbri_read,
++    .write = dbri_write,
++    .endianness = DEVICE_BIG_ENDIAN,
++    .valid = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void dbri_reset(DeviceState *dev)
++{
++    DBRIState *s = SUN4M_DBRI(dev);
++
++    dbri_soft_reset(s);
++    s->reg0 &= ~R0_F;
++    s->reg8 = s->reg9 = 0;
++    s->ctrl[0] = 0x20;
++    s->ctrl[1] = 0x01;
++    s->ctrl[2] = 0x16;
++    s->ctrl[3] = 0;
++}
++
++static void dbri_realize(DeviceState *dev, Error **errp)
++{
++    DBRIState *s = SUN4M_DBRI(dev);
++    Object *iommu = object_resolve_path_type("", TYPE_SUN4M_IOMMU, NULL);
++
++    if (!iommu) {
++        error_setg(errp, "sun4m-dbri: no IOMMU");
++        return;
++    }
++    s->as = &SUN4M_IOMMU(iommu)->iommu_as;
++    s->debug = getenv("DBRI_DEBUG") != NULL;
++    s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, dbri_tick, s);
++    s->frame_rate = 8000;
++}
++
++static void dbri_init(Object *obj)
++{
++    DBRIState *s = SUN4M_DBRI(obj);
++    SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
++
++    memory_region_init_io(&s->iomem, obj, &dbri_ops, s, "sun-DBRI", 0x100);
++    sysbus_init_mmio(sbd, &s->iomem);
++    sysbus_init_irq(sbd, &s->irq);
++}
++
++static void dbri_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = dbri_realize;
++    device_class_set_legacy_reset(dc, dbri_reset);
++    dc->user_creatable = false;
++}
++
++static const TypeInfo dbri_info = {
++    .name          = TYPE_SUN4M_DBRI,
++    .parent        = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(DBRIState),
++    .instance_init = dbri_init,
++    .class_init    = dbri_class_init,
++};
++
++static void dbri_register_types(void)
++{
++    type_register_static(&dbri_info);
++}
++
++type_init(dbri_register_types)
+--- a/hw/sparc/meson.build
++++ b/hw/sparc/meson.build
+@@ -2,5 +2,6 @@
+ sparc_ss.add(when: 'CONFIG_LEON3', if_true: files('leon3.c'))
+ sparc_ss.add(when: 'CONFIG_SUN4M', if_true: files('sun4m.c'))
+ sparc_ss.add(when: 'CONFIG_SUN4M', if_true: files('sun4m_iommu.c'))
++sparc_ss.add(when: 'CONFIG_SUN4M', if_true: files('sun4m_dbri.c'))
+ 
+ hw_arch += {'sparc': sparc_ss}

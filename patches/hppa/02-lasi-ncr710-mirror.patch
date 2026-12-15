@@ -1,0 +1,51 @@
+--- a/hw/scsi/lasi_ncr710.c
++++ b/hw/scsi/lasi_ncr710.c
+@@ -49,7 +49,9 @@
+     }
+ 
+     if (addr >= 0x100) {
+-        hwaddr ncr_addr = addr - 0x100;
++        /* The 53C710 decodes only 6 address bits: registers repeat every
++         * 0x40 bytes across the rest of the 4 KB LASI SCSI slot. */
++        hwaddr ncr_addr = (addr - 0x100) & 0x3f;
+         if (size == 1) {
+             ncr_addr ^= 3;
+             NCR710_DPRINTF("Reading value to LASI WRAPPER == 0x%lx%s, "
+@@ -60,7 +62,7 @@
+         } else {
+             val = 0;
+             for (unsigned i = 0; i < size; i++) {
+-                uint8_t byte_val = ncr710_reg_read(&s->ncr710, ncr_addr + i, 1);
++                uint8_t byte_val = ncr710_reg_read(&s->ncr710, (ncr_addr + i) & 0x3f, 1);
+                 val |= ((uint64_t)byte_val) << (i * 8);
+                 NCR710_DPRINTF("  Read byte %u from NCR addr 0x%lx: "
+                                "0x%02x\n", i, ncr_addr + i, byte_val);
+@@ -89,7 +91,9 @@
+     }
+ 
+     if (addr >= 0x100) {
+-        hwaddr ncr_addr = addr - 0x100;
++        /* The 53C710 decodes only 6 address bits: registers repeat every
++         * 0x40 bytes across the rest of the 4 KB LASI SCSI slot. */
++        hwaddr ncr_addr = (addr - 0x100) & 0x3f;
+ 
+         if (size == 1) {
+             ncr_addr ^= 3;
+@@ -103,7 +107,7 @@
+                 uint8_t byte_val = (val >> (i * 8)) & 0xff;
+                  NCR710_DPRINTF("  Writing byte %u to NCR addr 0x%lx: 0x%02x\n",
+                        i, ncr_addr + i, byte_val);
+-                ncr710_reg_write(&s->ncr710, ncr_addr + i, byte_val, 1);
++                ncr710_reg_write(&s->ncr710, (ncr_addr + i) & 0x3f, byte_val, 1);
+             }
+         }
+ 
+@@ -192,7 +196,7 @@
+ 
+     /* Initialize memory region */
+     memory_region_init_io(&s->mmio, OBJECT(dev), &lasi_ncr710_mmio_ops, s,
+-                          "lasi-ncr710", 0x200);
++                          "lasi-ncr710", 0x1000);
+     sysbus_init_mmio(sbd, &s->mmio);
+ }
+ 

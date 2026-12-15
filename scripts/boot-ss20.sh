@@ -1,0 +1,22 @@
+#!/bin/zsh
+# NeXTSTEP 3.3 RISC (SPARC) installer on QEMU's SPARCstation 20 with Sun OBP 2.25.
+# Serial console ttya is bridged: append text to cmd.txt to type, read console.log.
+# QEMU monitor: append commands to mon.txt, read monitor.log; ./kbd.py 'text' types on the Sun keyboard.
+cd "${0:A:h}"
+# Environment: QEMU=path to the patched qemu-system-sparc, ISO=NEXTSTEP 3.3 RISC CD image,
+#              ROM=SPARCstation 20 OpenBoot 2.25 PROM image, DISK=hard disk image.
+ISO=${ISO:?set ISO to the NEXTSTEP 3.3 RISC CD image}
+ROM=${ROM:?set ROM to the SS-20 OBP 2.25 PROM image}
+export QEMU_ESP_IRQ_DELAY_US=${QEMU_ESP_IRQ_DELAY_US:-200}   # see sun4m/esp patches
+QEMU=${QEMU:-qemu-system-sparc}
+DISK=${DISK:-ns33-sparc.img}
+[[ -f $DISK ]] || qemu-img create -f raw "$DISK" 2G
+for f in con.in con.out mon.in mon.out; do [[ -p $f ]] || mkfifo $f; done
+: > console.log; : > cmd.txt; : > monitor.log; : > mon.txt
+python3 -I conbridge.py & BR=$!
+trap "kill $BR 2>/dev/null" EXIT
+"$QEMU" -M SS-20 -m ${MEM:-512} -bios "$ROM" -vga ${VGA:-none} -display ${DISP:-none} ${GFX:+-g} ${GFX} \
+  -drive file="$DISK",format=raw,if=scsi,bus=0,unit=3 \
+  -drive file="$ISO",format=raw,if=scsi,bus=0,unit=2,media=cdrom,readonly=on \
+  -audiodev coreaudio,id=snd0 \
+  -serial pipe:con -monitor pipe:mon "$@"
