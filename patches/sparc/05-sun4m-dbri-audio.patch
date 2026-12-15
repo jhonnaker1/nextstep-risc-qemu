@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/hw/sparc/sun4m_dbri.c
-@@ -0,0 +1,1038 @@
+@@ -0,0 +1,1054 @@
 +/*
 + * AT&T T5900FC / T7259 "DBRI" (Dual Basic Rate ISDN Interface) with an
 + * attached Crystal CS4215 audio codec, as found on the SPARCstation 10/20.
@@ -150,6 +150,7 @@
 +
 +    /* frame clock */
 +    QEMUTimer *timer;
++    QEMUTimer *irq_hold;     /* drops an unclaimed interrupt line */
 +    int64_t last_ns;
 +    uint64_t frac;              /* frames * 1e9 remainder */
 +    uint32_t frame_rate;
@@ -211,6 +212,20 @@
 +    }
 +    s->reg1 |= R1_IR;
 +    qemu_irq_raise(s->irq);
++    /*
++     * While NEXTSTEP configures the driver it polls the interrupt queue
++     * with no handler installed and never reads REG1; holding the line
++     * would trap the CPU at PIL 9 for ever.  Drop it after 20 ms; IR stays
++     * set for a later REG1 read.  (Same approach as Jade Nekotenshi's
++     * sparcstep sun-dbri.)
++     */
++    timer_mod(s->irq_hold, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++              20 * SCALE_MS);
++}
++
++static void dbri_irq_hold(void *opaque)
++{
++    qemu_irq_lower(((DBRIState *)opaque)->irq);
 +}
 +
 +/* ---------------------------------------------------------- long pipes */
@@ -1003,6 +1018,7 @@
 +    s->as = &SUN4M_IOMMU(iommu)->iommu_as;
 +    s->debug = getenv("DBRI_DEBUG") != NULL;
 +    s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, dbri_tick, s);
++    s->irq_hold = timer_new_ns(QEMU_CLOCK_VIRTUAL, dbri_irq_hold, s);
 +    s->frame_rate = 8000;
 +}
 +

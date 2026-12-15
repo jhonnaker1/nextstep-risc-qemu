@@ -8,7 +8,42 @@
  #include "hw/rtc/m48t59.h"
  #include "migration/vmstate.h"
  #include "hw/sparc/sparc32_dma.h"
-@@ -507,7 +508,17 @@
+@@ -147,7 +148,8 @@
+                        const char *cmdline, const char *boot_devices,
+                        ram_addr_t RAM_size, uint32_t kernel_size,
+                        int width, int height, int depth,
+-                       int nvram_machine_id, const char *arch)
++                       int nvram_machine_id, const char *arch,
++                       bool persistent)
+ {
+     unsigned int i;
+     int sysp_end;
+@@ -155,6 +157,24 @@
+     NvramClass *k = NVRAM_GET_CLASS(nvram);
+ 
+     memset(image, '\0', sizeof(image));
++
++    /*
++     * A persistent NVRAM (-drive if=mtd) that already holds settings is left
++     * alone, apart from the ID PROM, which has to match this machine.
++     * (from Jade Nekotenshi's sparcstep QEMU branch, commit 47fe7611)
++     */
++    if (persistent) {
++        for (i = 0; i < 0x1fd0 && !k->read(nvram, i); i++) {
++        }
++        if (i < 0x1fd0) {
++            Sun_init_header((struct Sun_nvram *)&image[0x1fd8], macaddr,
++                            nvram_machine_id);
++            for (i = 0x1fd8; i < sizeof(image); i++) {
++                (k->write)(nvram, i, image[i]);
++            }
++            return;
++        }
++    }
+ 
+     /* OpenBIOS nvram variables partition */
+     sysp_end = chrp_nvram_create_system_partition(image, 0, 0x1fd0);
+@@ -507,7 +527,17 @@
      if (depth == 8) {
          sysbus_mmio_map(s, 7, addr + 0x00300000ULL);
      } else {
@@ -26,7 +61,7 @@
      }
      /* 11/DHC : */
      sysbus_mmio_map(s, 8, addr + 0x00240000ULL);
-@@ -799,7 +810,122 @@
+@@ -799,7 +829,125 @@
  }
  
  static void dummy_fdc_tc(void *opaque, int irq, int level)
@@ -35,8 +70,11 @@
 +
 +/*
 + * FCode for the on-board DBRI: name "SUNW,DBRIe", reg <e 10000 100>,
-+ * intr <d 0>, interrupts <7>.  (PIL 9 deadlocks: NEXTSTEP configures the
-+ * driver at PIL 9 and waits for its interrupts.)
++ * intr <3b 0>, interrupts <6> (experiment: real HW uses level 5).  NEXTSTEP's kernel uses intr as an index into
++ * its handler table: devices on the SBus interrupt bits are dispatched from
++ * 0x30 + PIL, so SBus level 5 (PIL 9) is 0x39.  A bare level is the wrong
++ * table entry and the driver's thread never gets its interrupts.  Encoding
++ * found by Jade Nekotenshi's sparcstep QEMU branch (commit e7e656e1).
 + *   b(") "SUNW,DBRIe" device-name
 + *   my-address 10000 + my-space 100 reg  end0
 + */
@@ -51,13 +89,13 @@
 +        0x01, 0x03,                                 /* my-space */
 +        0x10, 0x00, 0x00, 0x01, 0x00,               /* b(lit) 100 */
 +        0x01, 0x16,                                 /* reg */
-+        /* intr: <d 0> (SBus level 7 = PIL 13) */
-+        0x10, 0x00, 0x00, 0x00, 0x0d, 0x01, 0x11,   /* d encode-int */
++        /* intr: <3b 0> (SBus level 6 = PIL 11, kernel table 0x30 + PIL) */
++        0x10, 0x00, 0x00, 0x00, 0x3b, 0x01, 0x11,   /* d encode-int */
 +        0x10, 0x00, 0x00, 0x00, 0x00, 0x01, 0x11,   /* 0 encode-int */
 +        0x01, 0x12,                                 /* encode+ */
 +        0x12, 4, 'i', 'n', 't', 'r', 0x01, 0x10,    /* " intr" property */
-+        /* interrupts: <7> */
-+        0x10, 0x00, 0x00, 0x00, 0x07, 0x01, 0x11,
++        /* interrupts: <6> */
++        0x10, 0x00, 0x00, 0x00, 0x06, 0x01, 0x11,
 +        0x12, 10, 'i', 'n', 't', 'e', 'r', 'r', 'u', 'p', 't', 's',
 +        0x01, 0x10,
 +        0x00,                                       /* end0 */
@@ -149,7 +187,15 @@
  }
  
  static void sun4m_hw_init(MachineState *machine)
-@@ -832,6 +958,7 @@
+@@ -808,6 +956,7 @@
+     DeviceState *slavio_intctl;
+     unsigned int i;
+     Nvram *nvram;
++    DriveInfo *nvram_dinfo;
+     qemu_irq slavio_irq[32], slavio_cpu_irq[MAX_CPUS];
+     qemu_irq fdc_tc;
+     unsigned long kernel_size;
+@@ -832,6 +981,7 @@
      /* init CPUs */
      for(i = 0; i < smp_cpus; i++) {
          cpus[i] = cpu_devinit(machine->cpu_type, i, hwdef->slavio_base);
@@ -157,7 +203,19 @@
      }
  
      /* Create and map RAM frontend */
-@@ -1022,17 +1149,22 @@
+@@ -948,6 +1098,11 @@
+ 
+     dev = qdev_new("sysbus-m48t08");
+     qdev_prop_set_int32(dev, "base-year", 1968);
++    nvram_dinfo = drive_get(IF_MTD, 0, 0);
++    if (nvram_dinfo) {
++        qdev_prop_set_drive_err(dev, "drive",
++                                blk_by_legacy_dinfo(nvram_dinfo), &error_fatal);
++    }
+     s = SYS_BUS_DEVICE(dev);
+     sysbus_realize_and_unref(s, &error_fatal);
+     sysbus_connect_irq(s, 0, slavio_irq[0]);
+@@ -1022,17 +1177,22 @@
                               slavio_irq[5]);
      }
  
@@ -178,7 +236,7 @@
 -        create_unimplemented_device("sun-DBRI",
 -                                    hwdef->dbri_base + 0x10000, 0x100);
 +        sysbus_create_simple("sun4m-dbri", hwdef->dbri_base + 0x10000,
-+                             slavio_irq[13]);   /* SBus level 7 */
++                             slavio_irq[12]);   /* SBus level 6 */
      }
  
 -    if (hwdef->bpp_base) {
@@ -187,3 +245,12 @@
          /* parallel port */
          create_unimplemented_device("sun-bpp", hwdef->bpp_base, 0x20);
      }
+@@ -1045,7 +1205,7 @@
+     nvram_init(nvram, hostid.a, machine->kernel_cmdline,
+                machine->boot_config.order, machine->ram_size, kernel_size,
+                graphic_width, graphic_height, graphic_depth,
+-               hwdef->nvram_machine_id, "Sun4m");
++               hwdef->nvram_machine_id, "Sun4m", nvram_dinfo != NULL);
+ 
+     if (hwdef->ecc_base)
+         ecc_init(hwdef->ecc_base, slavio_irq[28],

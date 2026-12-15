@@ -11,6 +11,7 @@ export QEMU_ESP_IRQ_DELAY_US=${QEMU_ESP_IRQ_DELAY_US:-200}   # see sun4m/esp pat
 QEMU=${QEMU:-qemu-system-sparc}
 DISK=${DISK:-ns33-sparc.img}
 [[ -f $DISK ]] || qemu-img create -f raw "$DISK" 2G
+[[ -f ${NVRAM:-ss20-nvram.bin} ]] || : > "${NVRAM:-ss20-nvram.bin}"   # persistent NVRAM, grown by QEMU
 for f in con.in con.out mon.in mon.out; do [[ -p $f ]] || mkfifo $f; done
 : > console.log; : > cmd.txt; : > monitor.log; : > mon.txt
 python3 -I conbridge.py & BR=$!
@@ -19,4 +20,5 @@ trap "kill $BR 2>/dev/null" EXIT
   -drive file="$DISK",format=raw,if=scsi,bus=0,unit=3 \
   -drive file="$ISO",format=raw,if=scsi,bus=0,unit=2,media=cdrom,readonly=on \
   -audiodev coreaudio,id=snd0 \
+  -drive file="${NVRAM:-ss20-nvram.bin}",format=raw,if=mtd \
   -serial pipe:con -monitor pipe:mon "$@"

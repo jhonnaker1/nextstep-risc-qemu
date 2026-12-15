@@ -26,9 +26,9 @@ QEMU submission. See [About these patches](#about-these-patches).
   Audio volume and recording are not emulated.
 - **SS-20 sound:** NEXTSTEP's `SunDbriAudio` interrupt handler runs for
   every finished buffer, but its audio thread never receives the event, so
-  the buffers are never refilled and playback stops on a timeout. Moving the
-  DBRI to PIL 9 (its level on real hardware) deadlocks the driver at boot, so
-  it stays at PIL 13 for now.
+  the buffers are never refilled and playback stops on a timeout. The DBRI
+  uses SBus level 6 (`intr 0x3b`): real hardware uses level 5, but there the
+  TCX display holds the level and the codec setup fails.
 - **SS-20:** intermittent hang at "Registering: sc0" during boot; a
   `system_reset` from the QEMU monitor gets past it.
 - **Both:** NetInfo waits for a parent server at every boot; press `c`.
@@ -55,8 +55,10 @@ the order below.
 | Patch | What it does |
 |---|---|
 | `01-esp-irq-delay.patch` | ESP SCSI: delay the completion interrupt by 200 µs (`QEMU_ESP_IRQ_DELAY_US`) |
-| `02-sun4m-ss20-nextstep.patch` | SS-20 board: CPU-module (MXCC) registers, TCX at its standard address, DBRI identity FCode with `intr` and `interrupts` properties, DBRI device wiring |
-| `03-sun4m-dbri-audio.patch` | New `sun4m-dbri` device: DBRI (T7259) command queue, pipes, interrupt queue and DMA, with a CS4215 codec. Output goes to a QEMU audio backend. Includes 22.5 dB of make-up gain, because NEXTSTEP's loudest setting is −22.5 dB at the codec (`DBRI_GAIN_OFFSET` changes it). |
+| `02-scsi-disk-mode-page0.patch` | Answer MODE SENSE page 0 for every disk, which stops NEXTSTEP's "Illegal request; FATAL … Mode Sense" messages |
+| `03-m48t59-nvram-backing-file.patch` | Optional file-backed NVRAM for the M48T59/M48T08 (used by the next patch) |
+| `04-sun4m-ss20-nextstep.patch` | SS-20 board: CPU-module (MXCC) registers, TCX at its standard address, DBRI identity FCode (`intr` in the kernel's 0x30 + PIL encoding), DBRI device wiring, persistent NVRAM from `-drive if=mtd` |
+| `05-sun4m-dbri-audio.patch` | New `sun4m-dbri` device: DBRI (T7259) command queue, pipes, interrupt queue and DMA, with a CS4215 codec. Output goes to a QEMU audio backend. Includes 22.5 dB of make-up gain, because NEXTSTEP's loudest setting is −22.5 dB at the codec (`DBRI_GAIN_OFFSET` changes it), and drops an interrupt line nobody claims after 20 ms. |
 
 ## Building
 
@@ -96,7 +98,10 @@ audio backend elsewhere.
 Tips:
 
 - **HP 715:** type `-v` at the `boot:` prompt.
-- **SS-20:** at `ok`, type `boot disk -v`. If a key typed at `boot:` gives
+- **SS-20:** `boot-ss20.sh` keeps the ROM's settings in `ss20-nvram.bin`
+  (`NVRAM=` to change). On the first boot, at `ok`, type
+  `setenv boot-device disk` and `setenv diag-switch? false`; after that it
+  boots from the disk by itself. If a key typed at `boot:` gives
   "Data Access Error", send `system_reset` from the QEMU monitor.
 - **SS-20 helpers:** `boot-ss20.sh` exposes the serial console and the QEMU
   monitor as plain files through `conbridge.py`: append to `cmd.txt` or
@@ -123,6 +128,16 @@ Set these environment variables when starting QEMU:
 - `I596_DEBUG=1`: i82596 Ethernet
 - `HARMONY_DEBUG=1`: HP 715 audio
 - `DBRI_DEBUG=1`: SS-20 audio
+
+## Credits
+
+Several SS-20 fixes come from Jade Nekotenshi's
+[sparcstep QEMU branch](https://github.com/jadenekotenshi/qemu/tree/sparcstep),
+which targets OPENSTEP on the SS-5, SS-10 and SS-20: the DBRI `intr`
+encoding and unclaimed-interrupt timeout (commit e7e656e1), persistent NVRAM
+(47fe7611) and MODE SENSE page 0 (e571d28a). For NEXTSTEP and OPENSTEP on
+Intel, SPARCstation 5 and HP 715, see also
+[ostrich/openstep-qemu](https://github.com/ostrich/openstep-qemu).
 
 ## About these patches
 

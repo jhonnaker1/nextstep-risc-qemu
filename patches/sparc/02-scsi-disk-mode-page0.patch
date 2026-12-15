@@ -1,0 +1,19 @@
+--- a/hw/scsi/scsi-disk.c
++++ b/hw/scsi/scsi-disk.c
+@@ -1302,8 +1302,14 @@
+         }
+ 
+     case MODE_PAGE_VENDOR_SPECIFIC:
+-        if (s->qdev.type == TYPE_DISK && (s->quirks &
+-            (1 << SCSI_DISK_QUIRK_MODE_PAGE_VENDOR_SPECIFIC_APPLE))) {
++        /*
++         * Real disks implement a (vendor specific) page 0, and some
++         * initiators, such as NEXTSTEP and OPENSTEP, ask for it and log a
++         * fatal error when it is refused.  Return an empty one for every
++         * disk; the Apple quirk is kept for the sake of its property.
++         * (From Jade Nekotenshi's sparcstep QEMU branch, commit e571d28a.)
++         */
++        if (s->qdev.type == TYPE_DISK) {
+             length = 0x2;
+             if (page_control == 1) { /* Changeable Values */
+                 p[0] = 0xff;
