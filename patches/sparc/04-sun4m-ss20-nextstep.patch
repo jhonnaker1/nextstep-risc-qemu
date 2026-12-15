@@ -61,7 +61,17 @@
      }
      /* 11/DHC : */
      sysbus_mmio_map(s, 8, addr + 0x00240000ULL);
-@@ -799,7 +829,125 @@
+@@ -522,6 +552,9 @@
+     /* 9/THC24bits : NetBSD writes here even with 8-bit display: dummy */
+     if (depth == 8) {
+         sysbus_mmio_map(s, 13, addr + 0x00301000ULL);
++    } else {
++        /* the 8 bit board address, which the FCode still advertises */
++        sysbus_mmio_map(s, 13, addr + 0x00300000ULL);
+     }
+ 
+     sysbus_connect_irq(s, 0, irq);
+@@ -799,15 +832,134 @@
  }
  
  static void dummy_fdc_tc(void *opaque, int irq, int level)
@@ -133,7 +143,7 @@
 + * per-CPU state uninitialized, which later crashes "boot".
 + */
 +static uint64_t mxcc_mbus_read(void *opaque, hwaddr addr, unsigned size)
-+{
+ {
 +    CPUSPARCState *env = opaque;
 +    uint64_t reg;
 +
@@ -151,8 +161,8 @@
 +    /* big-endian: offset 0 is the high word */
 +    reg >>= (8 - size - (addr & 7)) * 8;
 +    return reg & ((size == 4) ? 0xffffffffULL : (1ULL << (size * 8)) - 1);
-+}
-+
+ }
+ 
 +static void mxcc_mbus_write(void *opaque, hwaddr addr, uint64_t val,
 +                            unsigned size)
 +{
@@ -172,7 +182,7 @@
 +};
 +
 +static void mxcc_mbus_init(DeviceState *cpudev, unsigned int id)
- {
++{
 +    CPUSPARCState *env = &SPARC_CPU(cpudev)->env;
 +    MemoryRegion *mr;
 +    hwaddr base;
@@ -184,10 +194,11 @@
 +    base = 0xff0000000ULL + ((hwaddr)((id + 8) & 0xf) << 24) + 0xc00000;
 +    memory_region_init_io(mr, NULL, &mxcc_mbus_ops, env, "mxcc-mbus", 0x1000);
 +    memory_region_add_subregion(get_system_memory(), base, mr);
- }
- 
++}
++
  static void sun4m_hw_init(MachineState *machine)
-@@ -808,6 +956,7 @@
+ {
+     const struct sun4m_hwdef *hwdef = SUN4M_MACHINE_GET_CLASS(machine)->hwdef;
      DeviceState *slavio_intctl;
      unsigned int i;
      Nvram *nvram;
@@ -195,7 +206,7 @@
      qemu_irq slavio_irq[32], slavio_cpu_irq[MAX_CPUS];
      qemu_irq fdc_tc;
      unsigned long kernel_size;
-@@ -832,6 +981,7 @@
+@@ -832,6 +984,7 @@
      /* init CPUs */
      for(i = 0; i < smp_cpus; i++) {
          cpus[i] = cpu_devinit(machine->cpu_type, i, hwdef->slavio_base);
@@ -203,7 +214,17 @@
      }
  
      /* Create and map RAM frontend */
-@@ -948,6 +1098,11 @@
+@@ -921,7 +1074,8 @@
+                 exit(1);
+             }
+ 
+-            if (!(graphic_width == 1024 && graphic_height == 768)) {
++            if (!(graphic_width == 1024 && graphic_height == 768) &&
++                !(graphic_width == 1152 && graphic_height == 900)) {
+                 error_report("Unsupported resolution: %d x %d",
+                              graphic_width, graphic_height);
+                 exit(1);
+@@ -948,6 +1102,11 @@
  
      dev = qdev_new("sysbus-m48t08");
      qdev_prop_set_int32(dev, "base-year", 1968);
@@ -215,7 +236,7 @@
      s = SYS_BUS_DEVICE(dev);
      sysbus_realize_and_unref(s, &error_fatal);
      sysbus_connect_irq(s, 0, slavio_irq[0]);
-@@ -1022,17 +1177,22 @@
+@@ -1022,17 +1181,22 @@
                               slavio_irq[5]);
      }
  
@@ -245,7 +266,7 @@
          /* parallel port */
          create_unimplemented_device("sun-bpp", hwdef->bpp_base, 0x20);
      }
-@@ -1045,7 +1205,7 @@
+@@ -1045,7 +1209,7 @@
      nvram_init(nvram, hostid.a, machine->kernel_cmdline,
                 machine->boot_config.order, machine->ram_size, kernel_size,
                 graphic_width, graphic_height, graphic_depth,

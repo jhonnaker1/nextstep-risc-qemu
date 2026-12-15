@@ -65,6 +65,7 @@ the order below.
 | `03-m48t59-nvram-backing-file.patch` | Optional file-backed NVRAM for the M48T59/M48T08 (used by the next patch) |
 | `04-sun4m-ss20-nextstep.patch` | SS-20 board: CPU-module (MXCC) registers, TCX at its standard address, DBRI identity FCode (`intr` in the kernel's 0x30 + PIL encoding), DBRI device wiring, persistent NVRAM from `-drive if=mtd` |
 | `05-sun4m-dbri-audio.patch` | New `sun4m-dbri` device: DBRI (T7259) command queue, pipes, interrupt queue and DMA, with a CS4215 codec. Output goes to a QEMU audio backend. Includes 22.5 dB of make-up gain, because NEXTSTEP's loudest setting is −22.5 dB at the codec (`DBRI_GAIN_OFFSET` changes it), and drops an interrupt line nobody claims after 20 ms. |
+| `06-tcx-1152x900-and-overlapping-blits.patch` | TCX: 1152×900 under the Sun ROM (`GFX=1152x900x24`), and overlapping blits that no longer corrupt pixels. `TCX_HIDE_8BIT=1` hides the `tcx-8-bit` property for OPENSTEP; NEXTSTEP 3.3 needs it left on, or it draws with only 4 bits per color channel. |
 
 ## Building
 
@@ -95,7 +96,7 @@ QEMU=build/qemu-system-hppa ISO=/path/to/NeXTSTEP-3.3-RISC.iso FW=/path/to/hppa-
   scripts/boot-715.sh cd
 # SS-20
 QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso ROM=/path/to/ss20_v2.25_rom \
-  VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
+  VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh   # or GFX=1152x900x24
 ```
 
 Both scripts use `-audiodev coreaudio` (macOS); change it to your platform's
@@ -142,7 +143,8 @@ Several SS-20 fixes come from Jade Nekotenshi's
 which targets OPENSTEP on the SS-5, SS-10 and SS-20: the DBRI `intr`
 encoding and unclaimed-interrupt timeout (commit e7e656e1), persistent NVRAM
 (47fe7611), MODE SENSE page 0 (e571d28a) and sub-millisecond timers
-(c1f13843). For NEXTSTEP and OPENSTEP on
+(c1f13843), and TCX 1152×900 (23d30369). The TCX overlapping-blit fix is
+ostrich's patch 0024. For NEXTSTEP and OPENSTEP on
 Intel, SPARCstation 5 and HP 715, see also
 [ostrich/openstep-qemu](https://github.com/ostrich/openstep-qemu).
 
