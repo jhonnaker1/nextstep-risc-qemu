@@ -38,6 +38,12 @@ QEMU submission. See [About these patches](#about-these-patches).
 All patches apply with `patch -p1` to an unmodified `qemu-11.1.4` tree, in
 the order below.
 
+### Both machines (`patches/common/`)
+
+| Patch | What it does |
+|---|---|
+| `01-qemu-timer-submillisecond.patch` | On macOS, wait accurately for timers due in under a millisecond, so short emulated hardware delays (such as the 200 µs SCSI interrupt delay) aren't stretched to a millisecond or more |
+
 ### HP 715 (`patches/hppa/`)
 
 | Patch | What it does |
@@ -65,7 +71,7 @@ the order below.
 ```sh
 tar xf qemu-11.1.4.tar.xz
 cd qemu-11.1.4
-for p in ../patches/hppa/*.patch ../patches/sparc/*.patch; do patch -p1 < "$p"; done
+for p in ../patches/common/*.patch ../patches/hppa/*.patch ../patches/sparc/*.patch; do patch -p1 < "$p"; done
 ./configure --target-list=hppa-softmmu,sparc-softmmu
 make -j"$(nproc)"
 ```
@@ -135,7 +141,8 @@ Several SS-20 fixes come from Jade Nekotenshi's
 [sparcstep QEMU branch](https://github.com/jadenekotenshi/qemu/tree/sparcstep),
 which targets OPENSTEP on the SS-5, SS-10 and SS-20: the DBRI `intr`
 encoding and unclaimed-interrupt timeout (commit e7e656e1), persistent NVRAM
-(47fe7611) and MODE SENSE page 0 (e571d28a). For NEXTSTEP and OPENSTEP on
+(47fe7611), MODE SENSE page 0 (e571d28a) and sub-millisecond timers
+(c1f13843). For NEXTSTEP and OPENSTEP on
 Intel, SPARCstation 5 and HP 715, see also
 [ostrich/openstep-qemu](https://github.com/ostrich/openstep-qemu).
 
