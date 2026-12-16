@@ -158,13 +158,20 @@ Tips:
   OpenBIOS banner, and start again without `OPENBIOS_BOOT`. Keep
   `QEMU_ESP_IRQ_DELAY_US` (the script sets it): without it the SCSI interrupt
   races its driver and the boot hangs.
-- **Fresh install under OpenBIOS:** the installer writes `/dev/sd0a` (the
-  CD) as root in `/private/etc/fstab`, but the hard disk is `sd1`. Root then
+- **Fresh install (NEXTSTEP 3.3 under OpenBIOS, OPENSTEP 4.2 under either
+  ROM):** the installer writes `/dev/sd0a` (the CD) as root in
+  `/private/etc/fstab`, but the hard disk is `sd1`. Root then
   stays read-only, and startup stalls in every service that writes to disk.
   Change the line to `/dev/sd1a / 4.3 rw,noquota,noauto 0 1` before the
   second stage: in single-user mode (`-s` at `boot:`, then
   `mount -o rw,remount /dev/sd1a /`), or by editing those bytes in the disk
   image with QEMU stopped.
+- **OPENSTEP 4.2 on the same SS-20:** the 4.2 User CD installs with Sun's ROM
+  (OpenBIOS untested). Pass the CD as `ISO=` and a new `DISK=` (and a separate
+  `NVRAM=` copy to keep your NEXTSTEP settings). At `ok`, type `boot disk2`:
+  the ROM's `cdrom` alias is SCSI target 6, but the script puts the CD at
+  target 2. After the CD stage the ROM boots the disk by itself; fix `fstab`
+  as described above before the second stage.
 - **Solaris on the same SS-20:** Solaris 2.5.1, 2.6 and 7 disks installed
   at SCSI target 0 boot to login and OpenWindows with the patched QEMU and
   OpenBIOS. Pass `DISKUNIT=0 DISKFMT=qcow2` (for qcow2 images) and
