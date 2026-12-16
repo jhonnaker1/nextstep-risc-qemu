@@ -165,6 +165,13 @@ Tips:
   second stage: in single-user mode (`-s` at `boot:`, then
   `mount -o rw,remount /dev/sd1a /`), or by editing those bytes in the disk
   image with QEMU stopped.
+- **Solaris on the same SS-20:** Solaris 2.5.1, 2.6 and 7 disks installed
+  at SCSI target 0 boot to login and OpenWindows with the patched QEMU and
+  OpenBIOS. Pass `DISKUNIT=0 DISKFMT=qcow2` (for qcow2 images) and
+  `OPENBIOS_BOOT=/iommu/sbus/espdma/esp/sd@0,0`; add `-snapshot` to leave
+  the image unchanged. At target 3 the kernel loads, then hangs looking for
+  its root disk. Solaris 2.5.1 printed a few "processor level 12 onboard
+  interrupt not serviced" warnings at login; Solaris kept running.
 - **SS-20 helpers:** `boot-ss20.sh` exposes the serial console and the QEMU
   monitor as plain files through `conbridge.py`: append to `cmd.txt` or
   `mon.txt`, and read `console.log` or `monitor.log`.

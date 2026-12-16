@@ -8,6 +8,10 @@ cd "${0:A:h}"
 #              OPENBIOS=path to openbios-builtin.elf built with patches/openbios: use it
 #              instead of ROM. It uses no NVRAM file and boots OPENBIOS_BOOT, the
 #              disk by default (CD: .../sd@2,0).
+#              DISKFMT=disk image format (default raw; qcow2 for most Solaris images).
+#              DISKUNIT=SCSI target of the disk (default 3, where NEXTSTEP expects
+#              it; Solaris disks installed at target 0 need 0, and with OpenBIOS
+#              OPENBIOS_BOOT=/iommu/sbus/espdma/esp/sd@0,0).
 ISO=${ISO:?set ISO to the NEXTSTEP 3.3 RISC CD image}
 if [[ -n $OPENBIOS ]]; then
   BIOSARGS=(-bios "$OPENBIOS" -prom-env 'auto-boot?=true'
@@ -32,7 +36,7 @@ for f in con.in con.out mon.in mon.out; do [[ -p $f ]] || mkfifo $f; done
 python3 -I conbridge.py & BR=$!
 trap "kill $BR 2>/dev/null" EXIT
 "$QEMU" -M SS-20 -m ${MEM:-512} "${BIOSARGS[@]}" -vga ${VGA:-none} -display ${DISP:-none} ${GFX:+-g} ${GFX} \
-  -drive file="$DISK",format=raw,if=scsi,bus=0,unit=3 \
+  -drive file="$DISK",format=${DISKFMT:-raw},if=scsi,bus=0,unit=${DISKUNIT:-3} \
   -drive file="$ISO",format=raw,if=scsi,bus=0,unit=2,media=cdrom,readonly=on \
   -audiodev coreaudio,id=snd0 \
   "${NVARGS[@]}" \
