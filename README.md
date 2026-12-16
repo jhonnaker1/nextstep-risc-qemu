@@ -31,8 +31,6 @@ QEMU submission. See [About these patches](#about-these-patches).
   TCX display holds the level and the codec setup fails.
 - **SS-20:** intermittent hang at "Registering: sc0" during boot; a
   `system_reset` from the QEMU monitor gets past it.
-- **HP 715:** NetInfo waits for a parent server at every boot; press `c`, or
-  apply the NetInfo fix below (done on the SS-20).
 
 ## Patches
 
@@ -134,8 +132,10 @@ Tips:
   address, and in Network Options set the router, netmask and broadcast
   address explicitly (an empty broadcast field fails with "Invalid broadcast
   address"), then Configure and reboot; or, as root:
-  `niutil -destroyprop . /machines/broadcasthost serves`. Afterwards
-  `niutil -rparent .` reports "root domain: no parent". SimpleNetworkStarter
+  `niutil -destroyprop . /machines/broadcasthost serves` (used on the HP 715).
+  Both methods tested; afterwards
+  boot no longer waits, and on the SS-20 `niutil -rparent .` reports
+  "root domain: no parent". SimpleNetworkStarter
   also adds a `/machines` entry for the host and drops `TIME=-NO-` from
   `/etc/hostconfig`.
 - **Root disk:** `/etc/fstab` with root on `/dev/sd1a`, the hard disk at SCSI
