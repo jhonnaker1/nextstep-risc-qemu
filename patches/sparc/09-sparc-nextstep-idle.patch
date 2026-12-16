@@ -1,0 +1,107 @@
+--- a/target/sparc/cpu.h
++++ b/target/sparc/cpu.h
+@@ -475,6 +475,9 @@
+     uint32_t psrpil;   /* interrupt blocking level */
+     uint32_t pil_in;   /* incoming interrupt level bitmap */
+ #if !defined(TARGET_SPARC64)
++    uint32_t ns_idle_woke; /* NEXTSTEP idle loop: one pass after a wake */
++#endif
++#if !defined(TARGET_SPARC64)
+     int      psref;    /* enable fpu */
+ #endif
+     int interrupt_index;
+--- a/target/sparc/helper.h
++++ b/target/sparc/helper.h
+@@ -4,6 +4,7 @@
+ DEF_HELPER_1(rdpsr, tl, env)
+ DEF_HELPER_1(rdasr17, tl, env)
+ DEF_HELPER_1(power_down, void, env)
++DEF_HELPER_1(nextstep_idle, void, env)
+ #else
+ DEF_HELPER_FLAGS_2(wrpil, TCG_CALL_NO_RWG, void, env, tl)
+ DEF_HELPER_2(wrgl, void, env, tl)
+--- a/target/sparc/helper.c
++++ b/target/sparc/helper.c
+@@ -22,6 +22,7 @@
+ #include "qemu/timer.h"
+ #include "qemu/host-utils.h"
+ #include "accel/tcg/cpu-loop.h"
++#include "accel/tcg/cpu-ldst.h"
+ #include "exec/cpu-common.h"
+ #include "exec/helper-proto.h"
+ 
+@@ -203,6 +204,48 @@
+ }
+ 
+ #ifndef TARGET_SPARC64
++/*
++ * NEXTSTEP 3.3's idle loop polls the run queues without ever halting, so an
++ * idle guest keeps a host core busy. The translator calls this at the top
++ * of that loop (matched by its first instruction); halt until the next
++ * interrupt if the rest of the loop matches and interrupts can wake us.
++ * After a wake, let the loop make one pass so it sees what the interrupt
++ * made runnable.
++ */
++static const uint32_t nextstep_idle_loop[] = {
++    0xd0050015, 0x808a3ff8, 0x02800009, 0x01000000, 0, 0x01000000,
++    0xd0050015, 0x900a3ff8, 0xd0250015, 0, 0x01000000,
++    0xd004c000, 0x80a22000, 0x1280000a, 0x01000000,
++    0xd0062138, 0x80a22000, 0x12800006, 0x01000000,
++    0xd0058000, 0x80a22000, 0x02bfffeb,
++};
++
++void helper_nextstep_idle(CPUSPARCState *env)
++{
++    CPUState *cs = env_cpu(env);
++    MemOpIdx oi = make_memop_idx(MO_BEUL, cpu_mmu_index(cs, true));
++    int i;
++
++    if (env->ns_idle_woke) {
++        env->ns_idle_woke = 0;
++        return;
++    }
++    if (!env->psret || env->psrpil != 0) {
++        return;
++    }
++    for (i = 0; i < ARRAY_SIZE(nextstep_idle_loop); i++) {
++        if (nextstep_idle_loop[i] &&
++            cpu_ldl_code_mmu(env, env->pc + i * 4, oi, GETPC()) !=
++            nextstep_idle_loop[i]) {
++            return;
++        }
++    }
++    env->ns_idle_woke = 1;
++    cs->halted = 1;
++    cs->exception_index = EXCP_HLT;
++    cpu_loop_exit(cs);
++}
++
+ void helper_power_down(CPUSPARCState *env)
+ {
+     CPUState *cs = env_cpu(env);
+--- a/target/sparc/translate.c
++++ b/target/sparc/translate.c
+@@ -42,6 +42,7 @@
+ # define gen_helper_rdasr17(D, E)               qemu_build_not_reached()
+ # define gen_helper_rett(E)                     qemu_build_not_reached()
+ # define gen_helper_power_down(E)               qemu_build_not_reached()
++# define gen_helper_nextstep_idle(E)            qemu_build_not_reached()
+ # define gen_helper_wrpsr(E, S)                 qemu_build_not_reached()
+ #else
+ # define gen_helper_clear_softint(E, S)         qemu_build_not_reached()
+@@ -5745,6 +5746,15 @@
+ 
+     insn = translator_ldl_end(cpu_env(cs), &dc->base, dc->pc, MO_BE);
+     dc->base.pc_next += 4;
++
++#ifndef TARGET_SPARC64
++    /* Top of NEXTSTEP's idle loop: see helper_nextstep_idle. */
++    if (insn == 0xd0050015 && dc->pc == dc->base.pc_first &&
++        supervisor(dc)) {
++        save_state(dc);
++        gen_helper_nextstep_idle(tcg_env);
++    }
++#endif
+ 
+     if (!decode(dc, insn)) {
+         gen_exception(dc, TT_ILL_INSN);

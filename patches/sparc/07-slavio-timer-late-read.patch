@@ -1,0 +1,11 @@
+--- a/hw/timer/slavio_timer.c
++++ b/hw/timer/slavio_timer.c
+@@ -406,7 +406,7 @@
+         tc->timer_index = i;
+ 
+         s->cputimer[i].timer = ptimer_init(slavio_timer_irq, tc,
+-                                           PTIMER_POLICY_LEGACY);
++                                           PTIMER_POLICY_WRAP_ON_LATE_READ);
+         ptimer_transaction_begin(s->cputimer[i].timer);
+         ptimer_set_period(s->cputimer[i].timer, TIMER_PERIOD);
+         ptimer_transaction_commit(s->cputimer[i].timer);

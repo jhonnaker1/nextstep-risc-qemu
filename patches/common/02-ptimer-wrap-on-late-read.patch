@@ -1,0 +1,34 @@
+--- a/include/hw/core/ptimer.h
++++ b/include/hw/core/ptimer.h
+@@ -92,6 +92,14 @@
+  * ptimer_init() will assert() that you don't set both.
+  */
+ #define PTIMER_POLICY_TRIGGER_ONLY_ON_DECREMENT (1 << 5)
++
++/*
++ * A periodic timer read after it expired but before its tick ran (the main
++ * loop runs ticks late) reads where the counter would be, not 0. Without
++ * this, guests that time a busy loop by reading the counter twice can see
++ * it stand still.
++ */
++#define PTIMER_POLICY_WRAP_ON_LATE_READ     (1 << 6)
+ 
+ /* ptimer.c */
+ typedef struct ptimer_state ptimer_state;
+--- a/hw/core/ptimer.c
++++ b/hw/core/ptimer.c
+@@ -209,7 +209,13 @@
+         bool oneshot = (s->enabled == 2);
+ 
+         /* Figure out the current counter value.  */
+-        if (expired) {
++        if (expired && !oneshot && s->limit && s->period &&
++            (s->policy_mask & PTIMER_POLICY_WRAP_ON_LATE_READ)) {
++            /* The tick is late: count on from the reload it missed. */
++            uint64_t periods = (now - next) / s->period;
++
++            counter = s->limit - periods % s->limit;
++        } else if (expired) {
+             /* Prevent timer underflowing if it should already have
+                triggered.  */
+             counter = 0;

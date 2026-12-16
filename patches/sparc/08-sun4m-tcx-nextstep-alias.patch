@@ -1,0 +1,46 @@
+--- a/hw/sparc/sun4m.c
++++ b/hw/sparc/sun4m.c
+@@ -1084,6 +1084,43 @@
+             tcx_init(hwdef->tcx_base, slavio_irq[11], 0x00100000,
+                      graphic_width, graphic_height, graphic_depth);
+             vga_interface_created = true;
++
++            /*
++             * NS33: NEXTSTEP's boot loader draws its startup panel on the
++             * TCX by mapping it with the SBus slot number as the physical
++             * space (op_map(slot, ranges offset + reg offset)), which is
++             * right on the SS-5 but faults on MBus machines, where SBus is
++             * space 0xe. Answer at that address too, so an unattended boot
++             * does not stop with "Data Access Error".
++             */
++            if (hwdef->tcx_base >> 32) {
++                hwaddr slot_base = hwdef->tcx_base & 0xf0000000ULL;
++                hwaddr bad_base = ((hwdef->tcx_base >> 28) & 0xf) << 32 |
++                                  slot_base;
++                MemoryRegion *alias = g_new(MemoryRegion, 1);
++
++                memory_region_init_alias(alias, NULL, "nextstep-tcx-alias",
++                                         get_system_memory(),
++                                         hwdef->tcx_base & ~0xfffffffULL,
++                                         0x10000000);
++                memory_region_add_subregion(get_system_memory(), bad_base,
++                                            alias);
++                /*
++                 * The kernel then maps the panel's frame buffer at the same
++                 * offset in space 0 (where SBus lives on the SS-5). That is
++                 * free when RAM ends below it.
++                 */
++                if (machine->ram_size <= slot_base) {
++                    alias = g_new(MemoryRegion, 1);
++                    memory_region_init_alias(alias, NULL,
++                                             "nextstep-tcx-alias0",
++                                             get_system_memory(),
++                                             hwdef->tcx_base & ~0xfffffffULL,
++                                             0x10000000);
++                    memory_region_add_subregion(get_system_memory(),
++                                                slot_base, alias);
++                }
++            }
+         }
+     }
+ 

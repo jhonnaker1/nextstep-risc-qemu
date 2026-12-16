@@ -22,14 +22,12 @@ QEMU submission. See [About these patches](#about-these-patches).
 
 ### Known problems
 
-  Audio volume and recording are not emulated.
+- **HP 715 sound:** volume and recording are not emulated.
 - **SS-20 sound:** NEXTSTEP's `SunDbriAudio` interrupt handler runs for
   every finished buffer, but its audio thread never receives the event, so
   the buffers are never refilled and playback stops on a timeout. The DBRI
   uses SBus level 6 (`intr 0x3b`): real hardware uses level 5, but there the
   TCX display holds the level and the codec setup fails.
-- **SS-20:** intermittent hang at "Registering: sc0" during boot; a
-  `system_reset` from the QEMU monitor gets past it.
 
 ## Patches
 
@@ -41,6 +39,7 @@ the order below.
 | Patch | What it does |
 |---|---|
 | `01-qemu-timer-submillisecond.patch` | On macOS, wait accurately for timers due in under a millisecond, so short emulated hardware delays (such as the 200 µs SCSI interrupt delay) aren't stretched to a millisecond or more |
+| `02-ptimer-wrap-on-late-read.patch` | New `PTIMER_POLICY_WRAP_ON_LATE_READ`: a periodic timer read after it expired, but before QEMU ran its tick, returns where the counter would be instead of 0. Used by the SS-20 timer (next section). |
 
 ### HP 715 (`patches/hppa/`)
 
@@ -64,6 +63,9 @@ the order below.
 | `04-sun4m-ss20-nextstep.patch` | SS-20 board: CPU-module (MXCC) registers, TCX at its standard address, DBRI identity FCode (`intr` in the kernel's 0x30 + PIL encoding), DBRI device wiring, persistent NVRAM from `-drive if=mtd` |
 | `05-sun4m-dbri-audio.patch` | New `sun4m-dbri` device: DBRI (T7259) command queue, pipes, interrupt queue and DMA, with a CS4215 codec. Output goes to a QEMU audio backend. Includes 22.5 dB of make-up gain, because NEXTSTEP's loudest setting is −22.5 dB at the codec (`DBRI_GAIN_OFFSET` changes it), and drops an interrupt line nobody claims after 20 ms. |
 | `06-tcx-1152x900-and-overlapping-blits.patch` | TCX: 1152×900 under the Sun ROM (`GFX=1152x900x24`), and overlapping blits that no longer corrupt pixels. `TCX_HIDE_8BIT=1` hides the `tcx-8-bit` property for OPENSTEP; NEXTSTEP 3.3 needs it left on, or it draws with only 4 bits per color channel. |
+| `07-slavio-timer-late-read.patch` | The sun4m timers use the new ptimer policy. NEXTSTEP's kernel times a busy loop against the processor counter at boot; when a read caught the counter "frozen" at a late tick, it kept doubling its loop count until it overflowed to 0, every short `DELAY()` became a no-op, and the boot hung at "Resetting SCSI Bus" / "Registering: sc0" |
+| `08-sun4m-tcx-nextstep-alias.patch` | NEXTSTEP's boot loader and kernel address the TCX the SS-5 way (SBus slot number as the physical space, then space 0), which is empty on an SS-20. QEMU now also answers there, so the graphical startup panel works and an unattended boot no longer stops with "Data Access Error". The space-0 copy is added only when RAM is 512 MB or less. |
+| `09-sparc-nextstep-idle.patch` | NEXTSTEP's idle loop polls the run queues without ever halting the CPU. QEMU recognizes the loop's instructions and halts until the next interrupt (one full pass after each wake-up), so an idle desktop uses about 4% of a host core instead of 100% |
 
 ## Building
 
@@ -109,8 +111,8 @@ Tips:
 - **SS-20:** `boot-ss20.sh` keeps the ROM's settings in `ss20-nvram.bin`
   (`NVRAM=` to change). On the first boot, at `ok`, type
   `setenv boot-device disk` and `setenv diag-switch? false`; after that it
-  boots from the disk by itself. If a key typed at `boot:` gives
-  "Data Access Error", send `system_reset` from the QEMU monitor.
+  boots from the disk by itself, and with no key typed at `boot:` it goes
+  on to the desktop through the graphical startup panel.
 - **SS-20 helpers:** `boot-ss20.sh` exposes the serial console and the QEMU
   monitor as plain files through `conbridge.py`: append to `cmd.txt` or
   `mon.txt`, and read `console.log` or `monitor.log`.
