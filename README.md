@@ -18,17 +18,13 @@ QEMU submission. See [About these patches](#about-these-patches).
 | Graphics | Artist, 1280 × 1024, 256 colors | TCX (S24), 1024 × 768 × 24 |
 | Keyboard and mouse | PS/2 | Sun Type 5 and Sun mouse |
 | Ethernet | i82596; ping works | Lance; ping works |
-| Sound | Harmony, works | DBRI + CS4215: plays, but each sound repeats for about 6 s (see below) |
+| Sound | Harmony, works | DBRI + CS4215, works |
 
 ### Known problems
 
 - **HP 715 sound:** volume and recording are not emulated.
 - **Dates after 1999:** stock NEXTSTEP 3.3 can't set or keep a year past 1999 (Preferences falls back to 1995); install NeXT's Y2K patches in the guest. This isn't a QEMU problem.
-- **SS-20 sound:** NEXTSTEP's `SunDbriAudio` interrupt handler runs for
-  every finished buffer, but its audio thread never receives the event, so
-  the buffers are never refilled and playback stops on a timeout. The DBRI
-  uses SBus level 6 (`intr 0x3b`): real hardware uses level 5, but there the
-  TCX display holds the level and the codec setup fails.
+- **SS-20 sound:** volume works; recording is untested.
 
 ## Patches
 
@@ -68,6 +64,7 @@ the order below.
 | `07-slavio-timer-late-read.patch` | The sun4m timers use the new ptimer policy. NEXTSTEP's kernel times a busy loop against the processor counter at boot; when a read caught the counter "frozen" at a late tick, it kept doubling its loop count until it overflowed to 0, every short `DELAY()` became a no-op, and the boot hung at "Resetting SCSI Bus" / "Registering: sc0" |
 | `08-sun4m-tcx-nextstep-alias.patch` | NEXTSTEP's boot loader and kernel address the TCX the SS-5 way (SBus slot number as the physical space, then space 0), which is empty on an SS-20. QEMU now also answers there, so the graphical startup panel works and an unattended boot no longer stops with "Data Access Error". The space-0 copy is added only when RAM is 512 MB or less. |
 | `09-sparc-nextstep-idle.patch` | NEXTSTEP's idle loop polls the run queues without ever halting the CPU. QEMU recognizes the loop's instructions and halts until the next interrupt (one full pass after each wake-up), so an idle desktop uses about 4% of a host core instead of 100% |
+| `10-dbri-sbus-level-4.patch` | The DBRI interrupts at SBus level 4 (PIL 7) instead of 6 (PIL 11). NEXTSTEP's `IOSendInterrupt()` silently drops the message when called above IPL 10, so at PIL 11 the audio thread never heard that a buffer had finished: it timed out and played the sound again for about 6 s. Real hardware uses level 5, which clashed with the TCX here; `QEMU_DBRI_SBUS_LEVEL` picks another level |
 
 ## Building
 
