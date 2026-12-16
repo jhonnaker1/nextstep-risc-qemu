@@ -1,0 +1,99 @@
+--- a/target/hppa/cpu.h
++++ b/target/hppa/cpu.h
+@@ -235,6 +235,8 @@
+     target_ulong cr_back[2]; /* back of cr17/cr18 */
+     target_ulong shadow[7];  /* shadow registers */
+     target_ulong dr[32];     /* diagnose registers */
++    /* NS33: set while halted in NEXTSTEP's idle loop (see sys_helper.c) */
++    uint32_t ns_idle_woke;
+ 
+     /*
+      * During unwind of a memory insn, the base register of the address.
+--- a/target/hppa/helper.h
++++ b/target/hppa/helper.h
+@@ -83,6 +83,7 @@
+ 
+ #ifndef CONFIG_USER_ONLY
+ DEF_HELPER_1(halt, noreturn, env)
++DEF_HELPER_1(nextstep_idle, void, env)
+ DEF_HELPER_1(reset, noreturn, env)
+ DEF_HELPER_1(rfi, void, env)
+ DEF_HELPER_1(rfi_r, void, env)
+--- a/target/hppa/sys_helper.c
++++ b/target/hppa/sys_helper.c
+@@ -21,6 +21,8 @@
+ #include "qemu/log.h"
+ #include "cpu.h"
+ #include "exec/helper-proto.h"
++#include "accel/tcg/cpu-ldst.h"
++#include "accel/tcg/cpu-loop.h"
+ #include "qemu/timer.h"
+ #include "system/runstate.h"
+ #include "system/system.h"
+@@ -54,6 +56,47 @@
+     helper_excp(env, EXCP_HLT);
+ }
+ 
++/*
++ * NS33: NEXTSTEP 3.3's PA-RISC kernel idles by polling its soft-interrupt
++ * word and run queues in a tight loop, never halting, so an idle guest
++ * keeps a host core busy. Only an interrupt can give the loop work, so
++ * halt until one arrives. After each wake-up the loop gets one full pass
++ * before it may halt again. The words below are the loop as it appears in
++ * the kernel; 0 matches anything (the two calls).
++ */
++static const uint32_t nextstep_idle_loop[] = {
++    0x0c6c2093, 0xd6601c1d, 0x86602032, 0, 0x08000240, 0x0c6c2093,
++    0xd6601c1d, 0x68b30000, 0, 0x08000240, 0x49530000, 0x8e602022,
++    0x48d309a8, 0x8e602012, 0x49d30000, 0x92603000, 0xe81f1f77,
++};
++
++void HELPER(nextstep_idle)(CPUHPPAState *env)
++{
++    CPUState *cs = env_cpu(env);
++    vaddr pc = hppa_form_gva(env, env->iasq_f, env->iaoq_f & -4);
++    MemOpIdx oi = make_memop_idx(MO_BEUL, cpu_mmu_index(cs, true));
++    int i;
++
++    if (env->ns_idle_woke) {
++        env->ns_idle_woke = 0;
++        return;
++    }
++    if (!(env->psw & PSW_I)) {
++        return;
++    }
++    for (i = 0; i < ARRAY_SIZE(nextstep_idle_loop); i++) {
++        uint32_t w = cpu_ldl_code_mmu(env, pc + i * 4, oi, GETPC());
++
++        if (nextstep_idle_loop[i] && w != nextstep_idle_loop[i]) {
++            return;
++        }
++    }
++    env->ns_idle_woke = 1;
++    cs->halted = 1;
++    cs->exception_index = EXCP_HLT;
++    cpu_loop_exit(cs);
++}
++
+ void HELPER(reset)(CPUHPPAState *env)
+ {
+     qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+--- a/target/hppa/translate.c
++++ b/target/hppa/translate.c
+@@ -4753,6 +4753,16 @@
+             ctx->null_cond.c = TCG_COND_NEVER;
+             ret = DISAS_NEXT;
+         } else {
++#ifndef CONFIG_USER_ONLY
++            /* NS33: NEXTSTEP's idle loop; see helper_nextstep_idle. */
++            if (insn == 0x0c6c2093 && ctx->privilege == 0 &&
++                ctx->base.pc_next == ctx->base.pc_first &&
++                ctx->null_cond.c == TCG_COND_NEVER) {
++                install_iaq_entries(ctx, &ctx->iaq_f, &ctx->iaq_b);
++                nullify_save(ctx);
++                gen_helper_nextstep_idle(tcg_env);
++            }
++#endif
+             ctx->insn = insn;
+             if (!decode(ctx, insn)) {
+                 gen_illegal(ctx);

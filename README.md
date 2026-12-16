@@ -23,6 +23,7 @@ QEMU submission. See [About these patches](#about-these-patches).
 ### Known problems
 
 - **HP 715 sound:** volume and recording are not emulated.
+- **Dates after 1999:** stock NEXTSTEP 3.3 can't set or keep a year past 1999 (Preferences falls back to 1995); install NeXT's Y2K patches in the guest. This isn't a QEMU problem.
 - **SS-20 sound:** NEXTSTEP's `SunDbriAudio` interrupt handler runs for
   every finished buffer, but its audio thread never receives the event, so
   the buffers are never refilled and playback stops on a timeout. The DBRI
@@ -52,6 +53,7 @@ the order below.
 | `05-artist-nextstep.patch` | Artist graphics: FIFO status, NeXT's RGB bitmap mode (0xbba0), direct-color display |
 | `06-i82596-nextstep.patch` | i82596 Ethernet: PORT command decode, flexible-mode TCB data, throttling no longer blocking TX/RX, IRQ dropped on acknowledge |
 | `07-lasi-harmony-audio.patch` | LASI interrupt acknowledge and re-delivery, plus Harmony audio emulation (4 KB buffers via PNXTADD, u-law, A-law and 16-bit) |
+| `08-hppa-nextstep-idle.patch` | NEXTSTEP's idle loop polls its soft-interrupt word and run queues without ever halting. QEMU recognizes the loop's instructions and halts until the next interrupt (one full pass after each wake-up), so an idle desktop uses about 6% of a host core instead of 88% |
 
 ### SPARCstation 20 (`patches/sparc/`)
 
