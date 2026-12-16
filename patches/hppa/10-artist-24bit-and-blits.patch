@@ -1,0 +1,285 @@
+--- a/hw/display/artist.c
++++ b/hw/display/artist.c
+@@ -38,6 +38,14 @@
+ struct ARTISTState {
+     SysBusDevice parent_obj;
+     bool rgb332;        /* frame buffer holds 3-3-2 colour from RGB writes */
++    /*
++     * NS33: full 24-bit colour of each AP pixel while rgb332 is set, so
++     * NEXTSTEP's RGB:888/32 mode shows true colour.  The AP buffer keeps
++     * the 3-3-2 index, as the 8-plane hardware would.
++     */
++    uint32_t *rgb24;
++    bool rgb24_pending;
++    uint32_t rgb24_value;
+ 
+     QemuConsole *con;
+     MemoryRegion vram_mem;
+@@ -131,6 +139,7 @@
+     FONT_WRITE_START = 0x100aa0,
+     BLOCK_MOVE_DEST_TRIGGER = 0x100b00,
+     BLOCK_MOVE_SIZE_TRIGGER = 0x100b04,
++    BLOCK_MOVE_SOURCE_TRIGGER = 0x100b08,
+     LINE_XY = 0x100ccc,
+     PATTERN_LINE_START = 0x100ecc,
+     LINE_SIZE = 0x100e04,
+@@ -180,6 +189,7 @@
+     REG_NAME(VRAM_SIZE_TRIGGER);
+     REG_NAME(BLOCK_MOVE_DEST_TRIGGER);
+     REG_NAME(BLOCK_MOVE_SIZE_TRIGGER);
++    REG_NAME(BLOCK_MOVE_SOURCE_TRIGGER);
+     REG_NAME(TRANSFER_DATA);
+     REG_NAME(CONTROL_PLANE);
+     REG_NAME(IMAGE_BITMAP_OP);
+@@ -283,6 +293,64 @@
+     return (s->image_bitmap_op >> 8) & 0xf;
+ }
+ 
++/*
++ * Artist has 8 image planes.  NEXTSTEP drives it as a 24-bit display:
++ * the hardware reduces each 0x00RRGGBB pixel to a 3-3-2 colour index,
++ * and the driver loads a matching 3-3-2 colour map.
++ */
++static uint8_t artist_rgb_to_332(uint32_t rgb)
++{
++    return ((rgb >> 16) & 0xe0) | ((rgb >> 11) & 0x1c) | ((rgb >> 6) & 0x03);
++}
++
++static uint32_t artist_332_to_rgb(uint8_t idx)
++{
++    /* Replicate the high bits so full intensity maps to 0xff. */
++    uint32_t r = idx >> 5, g = (idx >> 2) & 7, b = idx & 3;
++    r = (r << 5) | (r << 2) | (r >> 1);
++    g = (g << 5) | (g << 2) | (g >> 1);
++    b = b * 0x55;
++    return (r << 16) | (g << 8) | b;
++}
++
++/* The 3-3-2 index bits placed in the top bits of each 24-bit channel. */
++static uint32_t artist_332_bits(uint8_t idx)
++{
++    return ((idx & 0xe0) << 16) | ((idx & 0x1c) << 11) | ((idx & 0x03) << 6);
++}
++
++/* Apply the same raster op to the 24-bit copy of an AP pixel. */
++static void artist_rop24(ARTISTState *s, unsigned int offset, uint8_t val,
++                         uint8_t result)
++{
++    uint32_t *p = &s->rgb24[offset];
++
++    if ((s->plane_mask & 0xff) != 0xff) {
++        *p = artist_332_to_rgb(result);
++        return;
++    }
++    switch (artist_get_op(s)) {
++    case ARTIST_ROP_CLEAR:
++        *p = 0;
++        break;
++    case ARTIST_ROP_COPY:
++        *p = s->rgb24_pending ? s->rgb24_value : artist_332_to_rgb(val);
++        break;
++    case ARTIST_ROP_XOR:
++        *p ^= artist_332_bits(val);
++        break;
++    case ARTIST_ROP_NOT_DST:
++        *p ^= 0xffffff;
++        break;
++    case ARTIST_ROP_SET:
++        *p = 0xffffff;
++        break;
++    default:
++        *p = artist_332_to_rgb(result);
++        break;
++    }
++}
++
+ static void artist_rop8(ARTISTState *s, struct vram_buffer *buf,
+                         unsigned int offset, uint8_t val)
+ {
+@@ -322,6 +390,33 @@
+     default:
+         qemu_log_mask(LOG_UNIMP, "%s: unsupported rop %d\n", __func__, op);
+         break;
++    }
++
++    if (s->rgb332 && buf == &s->vram_buffer[ARTIST_BUFFER_AP]) {
++        artist_rop24(s, offset, val, *dst);
++    }
++}
++
++/* Write an AP pixel whose full colour is known. */
++static void artist_rop8_rgb(ARTISTState *s, struct vram_buffer *buf,
++                            unsigned int offset, uint8_t val, uint32_t rgb)
++{
++    s->rgb24_pending = true;
++    s->rgb24_value = rgb & 0xffffff;
++    artist_rop8(s, buf, offset, val);
++    s->rgb24_pending = false;
++}
++
++/* Entering direct-colour mode: seed the 24-bit copy from the planes. */
++static void artist_set_rgb332(ARTISTState *s)
++{
++    struct vram_buffer *buf = &s->vram_buffer[ARTIST_BUFFER_AP];
++
++    if (!s->rgb332) {
++        for (unsigned int i = 0; i < buf->size; i++) {
++            s->rgb24[i] = artist_332_to_rgb(buf->data[i]);
++        }
++        s->rgb332 = true;
+     }
+ }
+ 
+@@ -450,7 +545,11 @@
+             if (dst >= buf->size || src >= buf->size) {
+                 continue;
+             }
+-            artist_rop8(s, buf, dst, buf->data[src]);
++            if (s->rgb332) {
++                artist_rop8_rgb(s, buf, dst, buf->data[src], s->rgb24[src]);
++            } else {
++                artist_rop8(s, buf, dst, buf->data[src]);
++            }
+             src += columnincr;
+             dst += columnincr;
+         }
+@@ -811,26 +910,7 @@
+     memory_region_set_dirty(&buf->mr, offset, pix_count);
+ }
+ 
+-/*
+- * Artist has 8 image planes.  NEXTSTEP drives it as a 24-bit display:
+- * the hardware reduces each 0x00RRGGBB pixel to a 3-3-2 colour index,
+- * and the driver loads a matching 3-3-2 colour map.
+- */
+-static uint8_t artist_rgb_to_332(uint32_t rgb)
+-{
+-    return ((rgb >> 16) & 0xe0) | ((rgb >> 11) & 0x1c) | ((rgb >> 6) & 0x03);
+-}
+ 
+-static uint32_t artist_332_to_rgb(uint8_t idx)
+-{
+-    /* Replicate the high bits so full intensity maps to 0xff. */
+-    uint32_t r = idx >> 5, g = (idx >> 2) & 7, b = idx & 3;
+-    r = (r << 5) | (r << 2) | (r >> 1);
+-    g = (g << 5) | (g << 2) | (g >> 1);
+-    b = b * 0x55;
+-    return (r << 16) | (g << 8) | b;
+-}
+-
+ static int get_vram_offset(ARTISTState *s, struct vram_buffer *buf,
+                            int pos, int posy)
+ {
+@@ -857,8 +937,10 @@
+     case 0xbba0: /* NEXTSTEP: one 24-bit RGB pixel per word, X/Y address */
+         if (size == 4) {
+             int off = get_vram_offset(s, buf, pos >> 2, posy);
+-            s->rgb332 = true;
+-            artist_rop8(s, buf, off, artist_rgb_to_332(data));
++            if (buf == &s->vram_buffer[ARTIST_BUFFER_AP]) {
++                artist_set_rgb332(s);
++            }
++            artist_rop8_rgb(s, buf, off, artist_rgb_to_332(data), data);
+             if (off < buf->size) {
+                 memory_region_set_dirty(&buf->mr, off, 1);
+             }
+@@ -941,7 +1023,13 @@
+         break;
+ 
+     case 0xbba0:
+-        val = offset < buf->size ? artist_332_to_rgb(buf->data[offset]) : 0;
++        if (offset >= buf->size) {
++            val = 0;
++        } else if (s->rgb332 && buf == &s->vram_buffer[ARTIST_BUFFER_AP]) {
++            val = s->rgb24[offset];
++        } else {
++            val = artist_332_to_rgb(buf->data[offset]);
++        }
+         break;
+ 
+     default:
+@@ -1084,6 +1172,23 @@
+                    artist_get_y(s->blockmove_size));
+         break;
+ 
++    case BLOCK_MOVE_SOURCE_TRIGGER:
++        /*
++         * NS33: NEXTSTEP (User Patch 3 WindowServer) moves windows by
++         * writing the destination to VRAM_START, the size to
++         * BLOCK_MOVE_SIZE and then the source here, which starts the move.
++         */
++        combine_write_reg(addr, val, size, &s->blockmove_source);
++
++        block_move(s,
++                   artist_get_x(s->blockmove_source),
++                   artist_get_y(s->blockmove_source),
++                   artist_get_x(s->vram_start),
++                   artist_get_y(s->vram_start),
++                   artist_get_x(s->blockmove_size),
++                   artist_get_y(s->blockmove_size));
++        break;
++
+     case PLANE_MASK:
+         combine_write_reg(addr, val, size, &s->plane_mask);
+         break;
+@@ -1268,6 +1373,39 @@
+         val = 0xac4ffdac;
+         break;
+ 
++    /*
++     * NS33: NEXTSTEP's WindowServer saves the drawing state by reading
++     * these back and later restores it; reading 0 broke later drawing.
++     */
++    case DST_SRC_BM_ACCESS:
++    case DST_BM_ACCESS:
++        val = s->dst_bm_access;
++        break;
++
++    case SRC_BM_ACCESS:
++        val = s->src_bm_access;
++        break;
++
++    case CONTROL_PLANE:
++        val = s->control_plane;
++        break;
++
++    case FG_COLOR:
++        val = s->fg_color;
++        break;
++
++    case BG_COLOR:
++        val = s->bg_color;
++        break;
++
++    case PLANE_MASK:
++        val = s->plane_mask;
++        break;
++
++    case IMAGE_BITMAP_OP:
++        val = s->image_bitmap_op;
++        break;
++
+     case 0x380004:
+         /* magic number detected by SeaBIOS-hppa */
+         val = s->disable ? 0 : 0x6dc20006;
+@@ -1366,8 +1504,11 @@
+          * a per-channel gamma ramp for 24-bit RGB, which applied to the
+          * 3-3-2 index would show grey.  Decode the colour directly.
+          */
++        struct vram_buffer *ap = &s->vram_buffer[ARTIST_BUFFER_AP];
++        const uint32_t *rgb = s->rgb24 + (src - ap->data);
++
+         for (x = 0; x < s->width; x++) {
+-            *data++ = artist_332_to_rgb(*src++);
++            *data++ = rgb[x];
+         }
+         return;
+     }
+@@ -1472,6 +1613,7 @@
+                          64, 64);
+ 
+     buf = &s->vram_buffer[ARTIST_BUFFER_AP];
++    s->rgb24 = g_new0(uint32_t, buf->size);
+     framebuffer_update_memory_section(&s->fbsection, &buf->mr, 0,
+                                       buf->width, buf->height);
+     /*
