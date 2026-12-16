@@ -31,7 +31,8 @@ QEMU submission. See [About these patches](#about-these-patches).
   TCX display holds the level and the codec setup fails.
 - **SS-20:** intermittent hang at "Registering: sc0" during boot; a
   `system_reset` from the QEMU monitor gets past it.
-- **Both:** NetInfo waits for a parent server at every boot; press `c`.
+- **HP 715:** NetInfo waits for a parent server at every boot; press `c`, or
+  apply the NetInfo fix below (done on the SS-20).
 
 ## Patches
 
@@ -124,6 +125,19 @@ Tips:
   10.0.2.2, for QEMU user networking. NEXTSTEP otherwise waits for a NeXT-style
   BOOTP reply.
 - **DNS:** `/etc/resolv.conf` with `nameserver 10.0.2.3`.
+- **No NetInfo wait:** the stock local NetInfo domain has
+  `serves ../network` on `/machines/broadcasthost`, so at every boot it
+  broadcasts for a parent domain, prints "Still searching for parent network
+  administration (NetInfo) server" after 30 seconds, and waits until you press
+  `c`. Either run SimpleNetworkStarter (`/NextAdmin`, as root), choose "Use the
+  network, but don't share administrative data", set the host name and IP
+  address, and in Network Options set the router, netmask and broadcast
+  address explicitly (an empty broadcast field fails with "Invalid broadcast
+  address"), then Configure and reboot; or, as root:
+  `niutil -destroyprop . /machines/broadcasthost serves`. Afterwards
+  `niutil -rparent .` reports "root domain: no parent". SimpleNetworkStarter
+  also adds a `/machines` entry for the host and drops `TIME=-NO-` from
+  `/etc/hostconfig`.
 - **Root disk:** `/etc/fstab` with root on `/dev/sd1a`, the hard disk at SCSI
   target 3 (SS-20) or 0 (715), since the CD is `sd0`.
 - **SS-20 sound:** add "Sun Audio" in Configure.app.
