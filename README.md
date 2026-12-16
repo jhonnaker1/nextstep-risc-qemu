@@ -22,7 +22,6 @@ QEMU submission. See [About these patches](#about-these-patches).
 
 ### Known problems
 
-- **HP 715:** the graphical (non-verbose) startup stalls; boot with `-v`.
   Audio volume and recording are not emulated.
 - **SS-20 sound:** NEXTSTEP's `SunDbriAudio` interrupt handler runs for
   every finished buffer, but its audio thread never receives the event, so
@@ -103,7 +102,10 @@ audio backend elsewhere.
 
 Tips:
 
-- **HP 715:** type `-v` at the `boot:` prompt.
+- **HP 715:** after the NetInfo fix below, it boots to the desktop on its
+  own. Before it, the graphical startup seemed to stall: it was waiting,
+  hidden behind the startup panel, for `c` at the NetInfo prompt (boot with
+  `-v` to see it).
 - **SS-20:** `boot-ss20.sh` keeps the ROM's settings in `ss20-nvram.bin`
   (`NVRAM=` to change). On the first boot, at `ok`, type
   `setenv boot-device disk` and `setenv diag-switch? false`; after that it
