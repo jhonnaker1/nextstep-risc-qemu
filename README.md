@@ -164,7 +164,7 @@ Several SS-20 fixes come from Jade Nekotenshi's
 which targets OPENSTEP on the SS-5, SS-10 and SS-20: the DBRI `intr`
 encoding and unclaimed-interrupt timeout (commit e7e656e1), persistent NVRAM
 (47fe7611), MODE SENSE page 0 (e571d28a) and sub-millisecond timers
-(c1f13843), and TCX 1152×900 (23d30369). The TCX overlapping-blit fix is
+(c1f13843), and TCX 1152×900 (23d30369). Their branch also has the unpadded LANCE loopback fix (c87a6f5a2e); patch `sparc/11` was written independently and matches it. The TCX overlapping-blit fix is
 ostrich's patch 0024. For NEXTSTEP and OPENSTEP on
 Intel, SPARCstation 5 and HP 715, see also
 [ostrich/openstep-qemu](https://github.com/ostrich/openstep-qemu).
