@@ -30,7 +30,7 @@
  #include "qemu/timer.h"
  #include "system/runstate.h"
  #include "system/system.h"
-@@ -54,6 +56,47 @@
+@@ -54,6 +56,49 @@
      helper_excp(env, EXCP_HLT);
  }
  
@@ -40,12 +40,14 @@
 + * keeps a host core busy. Only an interrupt can give the loop work, so
 + * halt until one arrives. After each wake-up the loop gets one full pass
 + * before it may halt again. The words below are the loop as it appears in
-+ * the kernel; 0 matches anything (the two calls).
++ * the kernel; 0 matches anything: the two calls, and the load of a kernel
++ * global whose offset differs between the 3.3 kernel and the User Patch 3
++ * kernel (ldw 0x4d4(r6) / ldw 0x504(r6)).
 + */
 +static const uint32_t nextstep_idle_loop[] = {
 +    0x0c6c2093, 0xd6601c1d, 0x86602032, 0, 0x08000240, 0x0c6c2093,
 +    0xd6601c1d, 0x68b30000, 0, 0x08000240, 0x49530000, 0x8e602022,
-+    0x48d309a8, 0x8e602012, 0x49d30000, 0x92603000, 0xe81f1f77,
++    0, 0x8e602012, 0x49d30000, 0x92603000, 0xe81f1f77,
 +};
 +
 +void HELPER(nextstep_idle)(CPUHPPAState *env)

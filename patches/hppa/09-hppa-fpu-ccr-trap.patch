@@ -1,0 +1,88 @@
+--- a/target/hppa/cpu.h
++++ b/target/hppa/cpu.h
+@@ -372,6 +372,8 @@
+ #define TB_FLAG_PRIV_SHIFT  8
+ #define TB_FLAG_UNALIGN     0x400
+ #define TB_FLAG_SPHASH      0x800
++/* NS33: CCR bits 6-7 clear: FP insns raise the assist emulation trap. */
++#define TB_FLAG_FPU_OFF     PSW_M
+ #define CS_BASE_DIFFPAGE    (1 << 12)
+ #define CS_BASE_DIFFSPACE   (1 << 13)
+ 
+--- a/target/hppa/cpu.c
++++ b/target/hppa/cpu.c
+@@ -99,6 +99,9 @@
+         (env->dr[2] & HPPA64_DIAG_SPHASH_ENABLE)) {
+         flags |= TB_FLAG_SPHASH;
+     }
++    if (!(env->cr[CR_SCRCCR] & 0xc0)) {
++        flags |= TB_FLAG_FPU_OFF;
++    }
+ #endif
+ 
+     return (TCGTBCPUState){ .pc = pc, .flags = flags, .cs_base = cs_base };
+@@ -219,6 +222,8 @@
+     cpu_set_pc(cs, 0xf0000004);
+ 
+     memset(env, 0, offsetof(CPUHPPAState, end_reset_fields));
++    /* NS33: start with the FPU enabled, as before the CCR was honoured. */
++    env->cr[CR_SCRCCR] = 0xc0;
+ 
+     cpu_hppa_loaded_fr0(env);
+ 
+--- a/target/hppa/translate.c
++++ b/target/hppa/translate.c
+@@ -771,6 +771,24 @@
+     return true;
+ }
+ 
++#ifndef CONFIG_USER_ONLY
++/* NS33: FP coprocessor load/store and operation major opcodes. */
++static bool insn_is_fpu(uint32_t insn)
++{
++    switch (insn >> 26) {
++    case 0x06: /* FMPYADD */
++    case 0x09: /* FLDW/FSTW */
++    case 0x0b: /* FLDD/FSTD */
++    case 0x0c: /* FP operations */
++    case 0x0e: /* FP operations, 0E format */
++    case 0x26: /* FMPYSUB */
++    case 0x2e: /* FMPYFADD */
++        return true;
++    }
++    return false;
++}
++#endif
++
+ static bool gen_illegal(DisasContext *ctx)
+ {
+     return gen_excp_iir(ctx, EXCP_ILL);
+@@ -2311,6 +2329,11 @@
+ #endif
+         break;
+ 
++    case CR_SCRCCR:
++        /* NS33: the FPU enable bits are part of the TB flags. */
++        tcg_gen_st_i64(reg, tcg_env, offsetof(CPUHPPAState, cr[ctl]));
++        ctx->base.is_jmp = DISAS_IAQ_N_STALE_EXIT;
++        break;
+     case CR_EIEM:
+         /* Exit to re-evaluate interrupts in the main loop. */
+         ctx->base.is_jmp = DISAS_IAQ_N_STALE_EXIT;
+@@ -4764,6 +4787,16 @@
+             }
+ #endif
+             ctx->insn = insn;
++#ifndef CONFIG_USER_ONLY
++            /*
++             * NS33: a floating-point insn with the FPU disabled in the CCR
++             * raises the assist emulation trap; NEXTSTEP's kernel uses it
++             * to switch FP state lazily between processes.
++             */
++            if ((ctx->tb_flags & TB_FLAG_FPU_OFF) && insn_is_fpu(insn)) {
++                gen_excp_iir(ctx, EXCP_ASSIST_EMU);
++            } else
++#endif
+             if (!decode(ctx, insn)) {
+                 gen_illegal(ctx);
+             }
