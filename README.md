@@ -19,6 +19,7 @@ QEMU submission. See [About these patches](#about-these-patches).
 | Keyboard and mouse | PS/2 | Sun Type 5 and Sun mouse |
 | Ethernet | i82596; ping works | Lance; ping works |
 | Sound | Harmony, works | DBRI + CS4215, works |
+| Firmware | patched SeaBIOS-hppa | Sun OBP 2.25, or the free OpenBIOS (patched) |
 
 ### Known problems
 
@@ -69,13 +70,27 @@ the order below.
 | `09-sparc-nextstep-idle.patch` | NEXTSTEP's idle loop polls the run queues without ever halting the CPU. QEMU recognizes the loop's instructions and halts until the next interrupt (one full pass after each wake-up), so an idle desktop uses about 4% of a host core instead of 100% |
 | `10-dbri-sbus-level-4.patch` | The DBRI interrupts at SBus level 4 (PIL 7) instead of 6 (PIL 11). NEXTSTEP's `IOSendInterrupt()` silently drops the message when called above IPL 10, so at PIL 11 the audio thread never heard that a buffer had finished: it timed out and played the sound again for about 6 s. Real hardware uses level 5, which clashed with the TCX here; `QEMU_DBRI_SBUS_LEVEL` picks another level |
 | `11-pcnet-loopback-length.patch` | LANCE loopback frames come back at the length sent. QEMU padded them to the 60-byte Ethernet minimum, so the OBP `test net` self-test failed with "expected 36, observed 64"; all four loopback tests now pass. Normal traffic is unchanged |
+| `12-dbri-fcode-fixed-reg.patch` | The DBRI FCode gives its registers as slot offset 0x10000 instead of the probe address + 0x10000, so the node is the same whichever address the firmware probed the PROM at (Sun OBP: 0, OpenBIOS: 0x1000) |
+
+### OpenBIOS for the SS-20 (`patches/openbios/`)
+
+These patch QEMU's bundled OpenBIOS (`roms/openbios`) so the SS-20 can boot
+NEXTSTEP without Sun's PROM. Stock OpenBIOS loads NEXTSTEP's boot loader, which
+then crashes when it starts loading the kernel.
+
+| Patch | What it does |
+|---|---|
+| `01-sparc32-honor-romvec-io-mapping-hints.patch` | By ostrich ([openstep-qemu](https://github.com/ostrich/openstep-qemu) 0001). Treats the romvec map address as a hint. NEXTSTEP's boot loader asks for a mapping at hint 0, and stock OpenBIOS's failed fixed reservation overwrote the loader's own pages |
+| `02-sparc32-use-bypass-accesses-for-fw-cfg.patch` | By ostrich (0002). Reaches QEMU's configuration device through the bypass ASI. Needed on the SS-5's microSPARC-II; harmless on the SS-20 |
+| `03-sbus-ss20-dbri-probe.patch` | Adds SBus slot 14 (0xe) to the SS-10/20 ranges and probes the on-board DBRI's FCode PROM at `e,1000`, as Sun's OBP does, so NEXTSTEP finds Sun Audio. Also widens the unit-address buffer, which cut `e,1000` to `e,100` |
+| `04-build-on-64-bit-arm-hosts.patch` | Build fix: `switch-arch` mapped `arm64` (Apple silicon) to 32-bit `arm`, so the host Forth bootstrap truncated pointers and crashed building `bootstrap.dict` |
 
 ## Building
 
 ```sh
 tar xf qemu-11.1.4.tar.xz
 cd qemu-11.1.4
-for p in ../patches/common/*.patch ../patches/hppa/*.patch ../patches/sparc/*.patch; do patch -p1 < "$p"; done
+for p in ../patches/common/*.patch ../patches/hppa/*.patch ../patches/sparc/*.patch ../patches/openbios/*.patch; do patch -p1 < "$p"; done
 ./configure --target-list=hppa-softmmu,sparc-softmmu
 make -j"$(nproc)"
 ```
@@ -84,14 +99,26 @@ The HP 715 also needs the patched firmware: rebuild `roms/seabios-hppa` with
 an `hppa-linux` cross compiler and pass the resulting `hppa-firmware.img` to
 `boot-715.sh` as `FW=`.
 
+To run the SS-20 without Sun's PROM, build the patched OpenBIOS. It needs a
+`sparc-linux-gnu-` (or `sparc-elf-`) cross gcc and `toke` from
+[fcode-utils](https://github.com/openbios/fcode-utils) on the `PATH`:
+
+```sh
+cd roms/openbios
+./config/scripts/switch-arch sparc32
+make
+# result: obj-sparc32/openbios-builtin.elf
+```
+
 ## Running
 
 You need your own copies of:
 
 - the NEXTSTEP 3.3 RISC CD image,
-- for the SS-20, a SPARCstation 20 OpenBoot 2.25 PROM image.
+- for the SS-20, either a SPARCstation 20 OpenBoot 2.25 PROM image, or the
+  patched OpenBIOS built above.
 
-Neither is included.
+None of these is included, except as source for OpenBIOS.
 
 ```sh
 # HP 715: first boot from CD to install, then from disk
@@ -100,6 +127,9 @@ QEMU=build/qemu-system-hppa ISO=/path/to/NeXTSTEP-3.3-RISC.iso FW=/path/to/hppa-
 # SS-20
 QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso ROM=/path/to/ss20_v2.25_rom \
   VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh   # or GFX=1152x900x24
+# SS-20 with OpenBIOS instead of Sun's PROM
+QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso \
+  OPENBIOS=/path/to/openbios-builtin.elf VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
 ```
 
 Both scripts use `-audiodev coreaudio` (macOS); change it to your platform's
@@ -116,6 +146,13 @@ Tips:
   `setenv boot-device disk` and `setenv diag-switch? false`; after that it
   boots from the disk by itself, and with no key typed at `boot:` it goes
   on to the desktop through the graphical startup panel.
+- **SS-20 with OpenBIOS:** boots an installed disk to the desktop, with
+  sound and networking. It boots the disk by its full path (OpenBIOS's
+  `disk` alias means SCSI target 0) and keeps its settings in
+  `ss20-nvram-openbios.bin`. Installing from CD under OpenBIOS is untested;
+  `OPENBIOS_BOOT=/iommu/sbus/espdma/esp/sd@2,0` boots the CD. Keep
+  `QEMU_ESP_IRQ_DELAY_US` (the script sets it): without it the SCSI interrupt
+  races its driver and the boot hangs.
 - **SS-20 helpers:** `boot-ss20.sh` exposes the serial console and the QEMU
   monitor as plain files through `conbridge.py`: append to `cmd.txt` or
   `mon.txt`, and read `console.log` or `monitor.log`.
@@ -165,7 +202,8 @@ which targets OPENSTEP on the SS-5, SS-10 and SS-20: the DBRI `intr`
 encoding and unclaimed-interrupt timeout (commit e7e656e1), persistent NVRAM
 (47fe7611), MODE SENSE page 0 (e571d28a) and sub-millisecond timers
 (c1f13843), and TCX 1152×900 (23d30369). Their branch also has the unpadded LANCE loopback fix (c87a6f5a2e); patch `sparc/11` was written independently and matches it. The TCX overlapping-blit fix is
-ostrich's patch 0024. For NEXTSTEP and OPENSTEP on
+ostrich's patch 0024, and the first two OpenBIOS patches are ostrich's
+0001 and 0002. For NEXTSTEP and OPENSTEP on
 Intel, SPARCstation 5 and HP 715, see also
 [ostrich/openstep-qemu](https://github.com/ostrich/openstep-qemu).
 

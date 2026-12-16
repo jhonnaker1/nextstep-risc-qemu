@@ -1,0 +1,38 @@
+--- a/hw/sparc/sun4m.c
++++ b/hw/sparc/sun4m.c
+@@ -861,7 +861,7 @@
+  * table entry and the driver's thread never gets its interrupts.  Encoding
+  * found by Jade Nekotenshi's sparcstep QEMU branch (commit e7e656e1).
+  *   b(") "SUNW,DBRIe" device-name
+- *   my-address 10000 + my-space 100 reg  end0
++ *   10000 my-space 100 reg  end0
+  */
+ static void dbri_prom_init(hwaddr base, int level)
+ {
+@@ -869,9 +869,11 @@
+     uint8_t body[] = {
+         0x12, 10, 'S', 'U', 'N', 'W', ',', 'D', 'B', 'R', 'I', 'e',
+         0x02, 0x01,                                 /* device-name */
+-        0x01, 0x02,                                 /* my-address */
++        /*
++         * The registers are at offset 10000 of the slot, whatever address
++         * the firmware probed the PROM at (Sun OBP: 0, OpenBIOS: 1000).
++         */
+         0x10, 0x00, 0x01, 0x00, 0x00,               /* b(lit) 10000 */
+-        0x1e,                                       /* + */
+         0x01, 0x03,                                 /* my-space */
+         0x10, 0x00, 0x00, 0x01, 0x00,               /* b(lit) 100 */
+         0x01, 0x16,                                 /* reg */
+@@ -893,9 +895,9 @@
+     size_t i;
+ 
+     /* patch the two literals: intr's first cell and the interrupts value */
+-    assert(body[35] == 0x30 && body[59] == 0x00 && body[60] == 0x01);
+-    body[35] = 0x30 + pil[level - 1];
+-    body[59] = level;
++    assert(body[32] == 0x30 && body[56] == 0x00 && body[57] == 0x01);
++    body[32] = 0x30 + pil[level - 1];
++    body[56] = level;
+ 
+     memory_region_init_rom(mr, NULL, "sun-DBRI.prom", 0x1000, &error_fatal);
+     p = memory_region_get_ram_ptr(mr);

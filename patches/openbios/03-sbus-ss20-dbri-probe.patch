@@ -1,0 +1,42 @@
+--- a/roms/openbios/drivers/sbus.c
++++ b/roms/openbios/drivers/sbus.c
+@@ -259,7 +259,7 @@
+     /* Wrapper for calling probe-self in Forth. This is mainly because some
+        drivers don't handle properties correctly when the sbus node is set
+        as the current instance during probe. */
+-    char buf[6];
++    char buf[16];
+ 
+     printk("Probing SBus slot %d offset %ld\n", slot, offset);
+ 
+@@ -270,7 +270,7 @@
+ 
+     PUSH(0);
+     PUSH(0);
+-    snprintf(buf, 6, "%x,%lx", slot, offset);
++    snprintf(buf, sizeof(buf), "%x,%lx", slot, offset);
+     push_str(buf);
+     fword("2dup");
+     fword("probe-self-sbus");
+@@ -323,6 +323,12 @@
+ static void
+ sbus_probe_slot_ss10(unsigned int slot, uint64_t base)
+ {
++    if (slot == 0xe) {
++        /* SS-20 on-board DBRI: Sun's OBP finds its FCode PROM at e,1000 */
++        sbus_probe_self(slot, 0x1000);
++        return;
++    }
++
+     /* Probe the slot */
+     sbus_probe_self(slot, 0);
+ 
+@@ -401,6 +407,8 @@
+     { 1, 0, 0xe10000000ULL, 0x10000000,},
+     { 2, 0, 0xe20000000ULL, 0x10000000,},
+     { 3, 0, 0xe30000000ULL, 0x10000000,},
++    /* SS-20 on-board DBRI audio: its FCode PROM is at e,1000 */
++    [0xe] = { 0xe, 0, 0xee0000000ULL, 0x10000000,},
+     [0xf] = { 0xf, 0, 0xef0000000ULL, 0x10000000,},
+ };
+ 

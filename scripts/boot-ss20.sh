@@ -1,12 +1,22 @@
 #!/bin/zsh
-# NeXTSTEP 3.3 RISC (SPARC) installer on QEMU's SPARCstation 20 with Sun OBP 2.25.
+# NeXTSTEP 3.3 RISC (SPARC) on QEMU's SPARCstation 20, with Sun OBP 2.25 or the free OpenBIOS.
 # Serial console ttya is bridged: append text to cmd.txt to type, read console.log.
 # QEMU monitor: append commands to mon.txt, read monitor.log; ./kbd.py 'text' types on the Sun keyboard.
 cd "${0:A:h}"
 # Environment: QEMU=path to the patched qemu-system-sparc, ISO=NEXTSTEP 3.3 RISC CD image,
 #              ROM=SPARCstation 20 OpenBoot 2.25 PROM image, DISK=hard disk image.
+#              OPENBIOS=path to openbios-builtin.elf built with patches/openbios: use it
+#              instead of ROM. It keeps its own NVRAM file (OpenBIOS writes a different
+#              layout) and boots OPENBIOS_BOOT, the disk by default (CD: .../sd@2,0).
 ISO=${ISO:?set ISO to the NEXTSTEP 3.3 RISC CD image}
-ROM=${ROM:?set ROM to the SS-20 OBP 2.25 PROM image}
+if [[ -n $OPENBIOS ]]; then
+  NVRAM=${NVRAM:-ss20-nvram-openbios.bin}
+  BIOSARGS=(-bios "$OPENBIOS" -prom-env 'auto-boot?=true'
+            -prom-env "boot-command=boot ${OPENBIOS_BOOT:-/iommu/sbus/espdma/esp/sd@3,0}")
+else
+  ROM=${ROM:?set ROM to the SS-20 OBP 2.25 PROM image, or OPENBIOS to an OpenBIOS image}
+  BIOSARGS=(-bios "$ROM")
+fi
 export QEMU_ESP_IRQ_DELAY_US=${QEMU_ESP_IRQ_DELAY_US:-200}   # see sun4m/esp patches
 QEMU=${QEMU:-qemu-system-sparc}
 DISK=${DISK:-ns33-sparc.img}
@@ -16,7 +26,7 @@ for f in con.in con.out mon.in mon.out; do [[ -p $f ]] || mkfifo $f; done
 : > console.log; : > cmd.txt; : > monitor.log; : > mon.txt
 python3 -I conbridge.py & BR=$!
 trap "kill $BR 2>/dev/null" EXIT
-"$QEMU" -M SS-20 -m ${MEM:-512} -bios "$ROM" -vga ${VGA:-none} -display ${DISP:-none} ${GFX:+-g} ${GFX} \
+"$QEMU" -M SS-20 -m ${MEM:-512} "${BIOSARGS[@]}" -vga ${VGA:-none} -display ${DISP:-none} ${GFX:+-g} ${GFX} \
   -drive file="$DISK",format=raw,if=scsi,bus=0,unit=3 \
   -drive file="$ISO",format=raw,if=scsi,bus=0,unit=2,media=cdrom,readonly=on \
   -audiodev coreaudio,id=snd0 \
