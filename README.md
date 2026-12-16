@@ -24,7 +24,7 @@ QEMU submission. See [About these patches](#about-these-patches).
 
 - **HP 715 sound:** recording is not emulated.
 - **Dates after 1999:** stock NEXTSTEP 3.3 can't set or keep a year past 1999 (Preferences falls back to 1995, and the kernel warns about a "preposterous time" in the clock). This is a NEXTSTEP bug, not a QEMU one. NeXT's RISC User Patch 3 fixes it; both machines run with it installed, and the date survives reboots. On the HP 715, User Patch 3 also needs `hppa/09-hppa-fpu-ccr-trap.patch`.
-- **SS-20 sound:** volume works; recording is untested.
+- **SS-20 sound:** recording is not emulated (the DBRI emulation has no input path).
 
 ## Patches
 
