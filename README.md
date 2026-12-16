@@ -24,6 +24,7 @@ QEMU submission. See [About these patches](#about-these-patches).
 ### Known problems
 
 - **HP 715 sound:** recording is not emulated.
+- **HP 715 gdb:** single-stepping works, but `next` off the end of `main` (back into crt0) never returns; interrupt it with Ctrl-C.
 - **Dates after 1999:** stock NEXTSTEP 3.3 can't set or keep a year past 1999 (Preferences falls back to 1995, and the kernel warns about a "preposterous time" in the clock). This is a NEXTSTEP bug, not a QEMU one. NeXT's RISC User Patch 3 fixes it; both machines run with it installed, and the date survives reboots. On the HP 715, User Patch 3 also needs `hppa/09-hppa-fpu-ccr-trap.patch`.
 - **SS-20 sound:** recording is not emulated (the DBRI emulation has no input path).
 
@@ -54,6 +55,7 @@ the order below.
 | `09-hppa-fpu-ccr-trap.patch` | A floating-point instruction raises the assist emulation trap while the FPU is disabled in the CCR (cr10). The User Patch 3 kernel switches FPU state lazily and relies on that trap; without it processes saw each other's FP registers and Workspace failed at login ("Try to save changes to files in other applications before logging out") |
 | `10-artist-24bit-and-blits.patch` | Artist graphics for the User Patch 3 WindowServer: keeps a 24-bit copy of the screen so NEXTSTEP's RGB:888/32 mode shows true color (the real 8-plane Artist, and QEMU before this, reduce it to 256 colors); takes RGB-mode fill colours from TRANSFER_DATA (the desktop was navy 0x000055 instead of 0x555577); adds the block-move source trigger (0x100b08) it uses to move windows; and makes the drawing-state registers (bitmap access, colors, plane mask, raster op) readable, since it saves and restores them. Without the last two, moved windows lost their contents and left copies behind |
 | `11-harmony-volume-mute.patch` | HP 715 sound volume: applies the Harmony GAINCTL output attenuation (left bits 6-11, right bits 0-5, 1.5 dB steps) and mutes when the driver turns all outputs off (bits 25-27), so NEXTSTEP's volume, balance and mute work |
+| `12-hppa-recovery-counter.patch` | ostrich's recovery counter (their 0030), merged with patches 08 and 09: CR0 counts down while PSW R is set and raises the recovery-counter trap, which NEXTSTEP uses for `PT_STEP`. gdb's `stepi`, `next`, `step` and stepping over calls now work; before, the first step ran the program to its end. Known issue: `next` off the end of `main` into crt0 never returns (Ctrl-C, then `kill`) |
 
 ### SPARCstation 20 (`patches/sparc/`)
 
