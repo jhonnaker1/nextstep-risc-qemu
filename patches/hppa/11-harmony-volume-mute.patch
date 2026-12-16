@@ -1,0 +1,58 @@
+--- a/hw/misc/lasi.c
++++ b/hw/misc/lasi.c
+@@ -23,6 +23,7 @@
+ #include "hw/core/cpu.h"
+ #include "qemu/audio.h"
+ #include "system/address-spaces.h"
++#include <math.h>
+ 
+ 
+ static bool lasi_chip_mem_valid(void *opaque, hwaddr addr,
+@@ -119,6 +120,24 @@
+         t = (t + 0x108) << (seg - 1);
+     }
+     return (a & 0x80) ? t : -t;
++}
++
++/*
++ * GAINCTL output attenuation (as in Linux's harmony.h and NEXTSTEP's
++ * HPAdvancedAudio driver): bits 6-11 left, bits 0-5 right, 1.5 dB per step,
++ * 0 = full volume.  Bits 25-27 enable the outputs; the driver clears them
++ * to mute.  Returns a 16.16 fixed-point factor.
++ */
++static uint32_t harmony_gain(uint32_t gainctl, int shift)
++{
++    static uint32_t table[64];
++
++    if (!table[0]) {
++        for (int i = 0; i < 64; i++) {
++            table[i] = (uint32_t)(65536.0 * pow(10.0, -1.5 * i / 20.0));
++        }
++    }
++    return table[(gainctl >> shift) & 0x3f];
+ }
+ 
+ static void harmony_update_irq(LasiState *s)
+@@ -171,7 +190,22 @@
+                 out[i] = harmony_alaw(in[i]);
+             } else {
+                 out[i] = (int16_t)((in[2 * i] << 8) | in[2 * i + 1]);
++            }
++        }
++        {
++            uint32_t gctl = HREG(s, HARMONY_GAINCTL);
++            uint32_t gl = harmony_gain(gctl, 6), gr = harmony_gain(gctl, 0);
++
++            /* Headphone, line-out and speaker enables all off: muted. */
++            if (!(gctl & 0x0e000000)) {
++                gl = gr = 0;
+             }
++            bool stereo = cntl & 0x20;
++
++            for (i = 0; i < samples; i++) {
++                uint32_t g = (stereo && (i & 1)) ? gr : gl;
++                out[i] = (int16_t)(((int32_t)out[i] * (int64_t)g) >> 16);
++            }
+         }
+         samples = audio_be_write(s->audio_be, s->voice, out, samples * 2) / 2;
+         if (samples == 0) {
