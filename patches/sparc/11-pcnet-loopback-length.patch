@@ -1,0 +1,30 @@
+--- a/hw/net/pcnet.c
++++ b/hw/net/pcnet.c
+@@ -42,6 +42,7 @@
+ #include "migration/vmstate.h"
+ #include "net/net.h"
+ #include "net/eth.h"
++#include "net/queue.h"
+ #include "qemu/timer.h"
+ #include "trace.h"
+ 
+@@ -1240,8 +1241,18 @@
+         if (CSR_LOOP(s)) {
+             if (BCR_SWSTYLE(s) == 1)
+                 add_crc = !GET_FIELD(tmd.status, TMDS, NOFCS);
++            NetClientState *nc = qemu_get_queue(s->nic);
++
+             s->looptest = add_crc ? PCNET_LOOPTEST_CRC : PCNET_LOOPTEST_NOCRC;
+-            qemu_receive_packet(qemu_get_queue(s->nic), s->buffer, s->xmit_pos);
++            /*
++             * NS33: loopback returns the frame as sent.  qemu_receive_packet()
++             * would pad it to the Ethernet minimum, and the Sun OBP self-test
++             * then reports "expected 36, observed 64".
++             */
++            if (qemu_can_receive_packet(nc)) {
++                qemu_net_queue_receive(nc->incoming_queue, s->buffer,
++                                       s->xmit_pos);
++            }
+             s->looptest = 0;
+         } else {
+             if (s->nic) {

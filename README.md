@@ -68,6 +68,7 @@ the order below.
 | `08-sun4m-tcx-nextstep-alias.patch` | NEXTSTEP's boot loader and kernel address the TCX the SS-5 way (SBus slot number as the physical space, then space 0), which is empty on an SS-20. QEMU now also answers there, so the graphical startup panel works and an unattended boot no longer stops with "Data Access Error". The space-0 copy is added only when RAM is 512 MB or less. |
 | `09-sparc-nextstep-idle.patch` | NEXTSTEP's idle loop polls the run queues without ever halting the CPU. QEMU recognizes the loop's instructions and halts until the next interrupt (one full pass after each wake-up), so an idle desktop uses about 4% of a host core instead of 100% |
 | `10-dbri-sbus-level-4.patch` | The DBRI interrupts at SBus level 4 (PIL 7) instead of 6 (PIL 11). NEXTSTEP's `IOSendInterrupt()` silently drops the message when called above IPL 10, so at PIL 11 the audio thread never heard that a buffer had finished: it timed out and played the sound again for about 6 s. Real hardware uses level 5, which clashed with the TCX here; `QEMU_DBRI_SBUS_LEVEL` picks another level |
+| `11-pcnet-loopback-length.patch` | LANCE loopback frames come back at the length sent. QEMU padded them to the 60-byte Ethernet minimum, so the OBP `test net` self-test failed with "expected 36, observed 64"; all four loopback tests now pass. Normal traffic is unchanged |
 
 ## Building
 
