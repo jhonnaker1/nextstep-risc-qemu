@@ -149,12 +149,22 @@ Tips:
   boots from the disk by itself, and with no key typed at `boot:` it goes
   on to the desktop through the graphical startup panel.
 - **SS-20 with OpenBIOS:** boots an installed disk to the desktop, with
-  sound and networking. It boots the disk by its full path (OpenBIOS's
-  `disk` alias means SCSI target 0) and keeps its settings in
-  `ss20-nvram-openbios.bin`. Installing from CD under OpenBIOS is untested;
-  `OPENBIOS_BOOT=/iommu/sbus/espdma/esp/sd@2,0` boots the CD. Keep
+  sound and networking, and installs NEXTSTEP from CD onto a blank disk.
+  It boots by full device path (OpenBIOS's `disk` alias means SCSI target 0):
+  the disk by default, the CD with
+  `OPENBIOS_BOOT=/iommu/sbus/espdma/esp/sd@2,0`. It uses no NVRAM file, since
+  a saved `boot-command` would override the one the script passes. After the
+  CD stage says "Press Return to restart", press Return, quit QEMU at the
+  OpenBIOS banner, and start again without `OPENBIOS_BOOT`. Keep
   `QEMU_ESP_IRQ_DELAY_US` (the script sets it): without it the SCSI interrupt
   races its driver and the boot hangs.
+- **Fresh install under OpenBIOS:** the installer writes `/dev/sd0a` (the
+  CD) as root in `/private/etc/fstab`, but the hard disk is `sd1`. Root then
+  stays read-only, and startup stalls in every service that writes to disk.
+  Change the line to `/dev/sd1a / 4.3 rw,noquota,noauto 0 1` before the
+  second stage: in single-user mode (`-s` at `boot:`, then
+  `mount -o rw,remount /dev/sd1a /`), or by editing those bytes in the disk
+  image with QEMU stopped.
 - **SS-20 helpers:** `boot-ss20.sh` exposes the serial console and the QEMU
   monitor as plain files through `conbridge.py`: append to `cmd.txt` or
   `mon.txt`, and read `console.log` or `monitor.log`.

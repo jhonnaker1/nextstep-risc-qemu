@@ -6,11 +6,10 @@ cd "${0:A:h}"
 # Environment: QEMU=path to the patched qemu-system-sparc, ISO=NEXTSTEP 3.3 RISC CD image,
 #              ROM=SPARCstation 20 OpenBoot 2.25 PROM image, DISK=hard disk image.
 #              OPENBIOS=path to openbios-builtin.elf built with patches/openbios: use it
-#              instead of ROM. It keeps its own NVRAM file (OpenBIOS writes a different
-#              layout) and boots OPENBIOS_BOOT, the disk by default (CD: .../sd@2,0).
+#              instead of ROM. It uses no NVRAM file and boots OPENBIOS_BOOT, the
+#              disk by default (CD: .../sd@2,0).
 ISO=${ISO:?set ISO to the NEXTSTEP 3.3 RISC CD image}
 if [[ -n $OPENBIOS ]]; then
-  NVRAM=${NVRAM:-ss20-nvram-openbios.bin}
   BIOSARGS=(-bios "$OPENBIOS" -prom-env 'auto-boot?=true'
             -prom-env "boot-command=boot ${OPENBIOS_BOOT:-/iommu/sbus/espdma/esp/sd@3,0}")
 else
@@ -21,7 +20,13 @@ export QEMU_ESP_IRQ_DELAY_US=${QEMU_ESP_IRQ_DELAY_US:-200}   # see sun4m/esp pat
 QEMU=${QEMU:-qemu-system-sparc}
 DISK=${DISK:-ns33-sparc.img}
 [[ -f $DISK ]] || qemu-img create -f raw "$DISK" 2G
-[[ -f ${NVRAM:-ss20-nvram.bin} ]] || : > "${NVRAM:-ss20-nvram.bin}"   # persistent NVRAM, grown by QEMU
+# Sun's ROM keeps its settings in a persistent NVRAM file (grown by QEMU). OpenBIOS gets
+# none: its settings come from -prom-env on each start, which a saved NVRAM would override.
+NVARGS=()
+if [[ -z $OPENBIOS ]]; then
+  [[ -f ${NVRAM:-ss20-nvram.bin} ]] || : > "${NVRAM:-ss20-nvram.bin}"
+  NVARGS=(-drive file="${NVRAM:-ss20-nvram.bin}",format=raw,if=mtd)
+fi
 for f in con.in con.out mon.in mon.out; do [[ -p $f ]] || mkfifo $f; done
 : > console.log; : > cmd.txt; : > monitor.log; : > mon.txt
 python3 -I conbridge.py & BR=$!
@@ -30,5 +35,5 @@ trap "kill $BR 2>/dev/null" EXIT
   -drive file="$DISK",format=raw,if=scsi,bus=0,unit=3 \
   -drive file="$ISO",format=raw,if=scsi,bus=0,unit=2,media=cdrom,readonly=on \
   -audiodev coreaudio,id=snd0 \
-  -drive file="${NVRAM:-ss20-nvram.bin}",format=raw,if=mtd \
+  "${NVARGS[@]}" \
   -serial pipe:con -monitor pipe:mon "$@"
