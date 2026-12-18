@@ -5,6 +5,8 @@
 #              FW=patched hppa-firmware.img (optional), DISK=hard disk image (default ns33-hppa.img).
 # QEMU monitor commands can be appended to monitor.cmd, e.g.:
 #   echo "screendump $PWD/shot.ppm" >> monitor.cmd
+# MEM=RAM in MB (default 256, the 715's maximum); WIDTH/HEIGHT=screen size (default 1024x768;
+# NEXTSTEP adapts by itself; works up to 2048x1536).
 cd "${0:A:h}"
 BOOT=${1:-cd}; shift 2>/dev/null
 ISO=${ISO:?set ISO to the NEXTSTEP 3.3 RISC CD image}
@@ -14,7 +16,8 @@ BIOSARG=(); [[ -n $FW && -f $FW ]] && BIOSARG=(-bios "$FW")
 [[ $BOOT == cd ]] && ORDER=d || ORDER=c
 CDARG=(-drive file="$ISO",format=raw,if=scsi,index=2,media=cdrom,readonly=on)
 : > monitor.cmd
-tail -f monitor.cmd | "$QEMU" -M 715 -m 128 \
+tail -f monitor.cmd | "$QEMU" -M 715 -m ${MEM:-256} \
+  -global artist.width=${WIDTH:-1024} -global artist.height=${HEIGHT:-768} \
   -drive file=${DISK:-ns33-hppa.img},format=raw,if=scsi,index=0 \
   "${CDARG[@]}" \
   -boot order=$ORDER \

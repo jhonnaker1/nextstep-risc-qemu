@@ -15,10 +15,11 @@ QEMU submission. See [About these patches](#about-these-patches).
 |---|---|---|
 | Install from CD | yes | yes |
 | Boot to the desktop | yes | yes |
-| Graphics | Artist, 1280 × 1024 × 24 | TCX (S24), 1024 × 768 × 24 |
+| Graphics | Artist, 1024 × 768 × 24 by default (WIDTH/HEIGHT up to 2048 × 1536) | TCX (S24), 1024 × 768 × 24 |
 | Keyboard and mouse | PS/2 | Sun Type 5 and Sun mouse |
 | Ethernet | i82596; ping works | Lance; ping works |
 | Sound | Harmony, works | DBRI + CS4215, works |
+| Memory | 256 MB by default (MEM=) | 512 MB by default (MEM=) |
 | Firmware | patched SeaBIOS-hppa | Sun OBP 2.25, or the free OpenBIOS (patched) |
 
 ### Known problems
