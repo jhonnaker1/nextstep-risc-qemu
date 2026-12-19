@@ -24,6 +24,7 @@ QEMU submission. See [About these patches](#about-these-patches).
 | Keyboard and mouse | PS/2 | Sun Type 5 and Sun mouse |
 | Ethernet | i82596; ping works | Lance; ping works |
 | Sound | Harmony, works | DBRI + CS4215, works |
+| CPU | QEMU's default | SuperSPARC-II by default; `-cpu TI-SuperSparc-40`, `-50`, `-51` and `-60` also boot (not `-61`) |
 | Memory | 256 MB by default (MEM=) | 512 MB by default (MEM=; 256 MB also tested) |
 | Firmware | patched SeaBIOS-hppa | Sun OBP 2.25, or the free OpenBIOS (patched) |
 
@@ -32,6 +33,7 @@ QEMU submission. See [About these patches](#about-these-patches).
 - **HP 715 sound:** recording is not emulated.
 - **HP 715 gdb:** single-stepping works, but `next` off the end of `main` (back into crt0) never returns; interrupt it with Ctrl-C.
 - **Dates after 1999:** stock NEXTSTEP 3.3 can't set or keep a year past 1999 (Preferences falls back to 1995, and the kernel warns about a "preposterous time" in the clock). This is a NEXTSTEP bug, not a QEMU one. NeXT's RISC User Patch 3 fixes it; both machines run with it installed, and the date survives reboots. On the HP 715, User Patch 3 also needs `hppa/09-hppa-fpu-ccr-trap.patch`.
+- **SS-20 with `-cpu TI-SuperSparc-61`:** NEXTSTEP's boot stops with "Unsupported module type: IMPL=0x0 VERS=0x1". QEMU's 61 differs from its 51 only in the CPU version number (4 instead of 0); use `-cpu TI-SuperSparc-51` instead, since QEMU doesn't emulate clock speed.
 - **SPARC sound:** recording is not emulated (the DBRI and CS4231 emulations have no input path; CS4231 capture returns silence).
 
 ## Patches
