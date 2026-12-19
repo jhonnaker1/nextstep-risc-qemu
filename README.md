@@ -146,6 +146,9 @@ None of these is included, except as source for OpenBIOS.
 # HP 715: first boot from CD to install, then from disk
 QEMU=build/qemu-system-hppa ISO=/path/to/NeXTSTEP-3.3-RISC.iso FW=/path/to/hppa-firmware.img \
   scripts/boot-715.sh cd
+# HP 715, trying changes on a qcow2 overlay so the raw disk stays as it is
+qemu-img create -f qcow2 -b "$PWD/ns33-hppa.img" -F raw try.qcow2
+QEMU=build/qemu-system-hppa DISK=try.qcow2 DISKFMT=qcow2 scripts/boot-715.sh disk
 # SS-20
 QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso ROM=/path/to/ss20_v2.25_rom \
   VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh   # or GFX=1152x900x24

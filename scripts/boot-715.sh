@@ -2,7 +2,8 @@
 # NeXTSTEP 3.3 RISC (PA-RISC) on QEMU's HP 715/64 machine.
 # Usage: ./boot-715.sh [cd|disk] [extra qemu args...]   (default: cd)
 # Environment: QEMU=path to the patched qemu-system-hppa, ISO=NEXTSTEP 3.3 RISC CD image,
-#              FW=patched hppa-firmware.img (optional), DISK=hard disk image (default ns33-hppa.img).
+#              FW=patched hppa-firmware.img (optional), DISK=hard disk image (default ns33-hppa.img),
+#              DISKFMT=its format (default raw; e.g. qcow2 for an overlay on the raw disk).
 # QEMU monitor commands can be appended to monitor.cmd, e.g.:
 #   echo "screendump $PWD/shot.ppm" >> monitor.cmd
 # MEM=RAM in MB (default 256, the 715's maximum); WIDTH/HEIGHT=screen size (default 1024x768;
@@ -18,7 +19,7 @@ CDARG=(-drive file="$ISO",format=raw,if=scsi,index=2,media=cdrom,readonly=on)
 : > monitor.cmd
 tail -f monitor.cmd | "$QEMU" -M 715 -m ${MEM:-256} \
   -global artist.width=${WIDTH:-1024} -global artist.height=${HEIGHT:-768} \
-  -drive file=${DISK:-ns33-hppa.img},format=raw,if=scsi,index=0 \
+  -drive file=${DISK:-ns33-hppa.img},format=${DISKFMT:-raw},if=scsi,index=0 \
   "${CDARG[@]}" \
   -boot order=$ORDER \
   -serial file:serial.log \
