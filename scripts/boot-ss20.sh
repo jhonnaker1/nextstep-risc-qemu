@@ -15,7 +15,8 @@ cd "${0:A:h}"
 #              MACH=QEMU machine (default SS-20). MACH=SS-5 runs the same disk on a
 #              SPARCstation 5: ROM=its OBP 2.15 image, MEM=256 or less, and an NVRAM
 #              with diag-switch? false (see the README). MACH=SS-10 (patch 14) takes
-#              ROM=its OBP 2.25 image and its own NVRAM.
+#              ROM=its OBP 2.25 image and its own NVRAM; MACH=SS-4 (patch 15) its
+#              OBP 2.20 image and an SS-5-style NVRAM.
 ISO=${ISO:?set ISO to the NEXTSTEP 3.3 RISC CD image}
 if [[ -n $OPENBIOS ]]; then
   BIOSARGS=(-bios "$OPENBIOS" -prom-env 'auto-boot?=true'

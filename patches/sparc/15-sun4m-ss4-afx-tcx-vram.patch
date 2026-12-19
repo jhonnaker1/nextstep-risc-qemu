@@ -1,0 +1,48 @@
+Subject: [PATCH] sun4m: SS-4 AFX, IOMMU padding and 2 MB TCX
+
+The SS-4's OpenBoot 2.20 probes the AFX at 0x6e000000 as the SS-5's does;
+when nothing answers it prints "Data Access Error" and stops at ok. Give the
+SS-4 the SS-5's afx_base and IOMMU padding.
+
+The same ROM writes a byte at the TCX 8-bit plane + 1 MB, which faults with
+QEMU's 1 MB TCX. Add a tcx_vram_size board field (0 keeps 1 MB) and give the
+SS-4 2 MB. Other machines are unchanged.
+
+--- a/hw/sparc/sun4m.c
++++ b/hw/sparc/sun4m.c
+@@ -97,6 +97,7 @@
+     hwaddr afx_base, idreg_base, dma_base, esp_base, le_base;
+     hwaddr tcx_base, cs_base, apc_base, aux1_base, aux2_base;
+     hwaddr bpp_base, dbri_base, sx_base;
++    uint32_t tcx_vram_size;   /* 0: 1 MB */
+     struct {
+         hwaddr reg_base, vram_base;
+     } vsimm[MAX_VSIMMS];
+@@ -1107,7 +1108,7 @@
+                 exit(1);
+             }
+ 
+-            tcx_init(hwdef->tcx_base, slavio_irq[11], 0x00100000,
++            tcx_init(hwdef->tcx_base, slavio_irq[11], hwdef->tcx_vram_size ? hwdef->tcx_vram_size : 0x00100000,
+                      graphic_width, graphic_height, graphic_depth);
+             vga_interface_created = true;
+ 
+@@ -1583,7 +1584,10 @@
+     Sun4mMachineClass *smc = SUN4M_MACHINE_CLASS(mc);
+     static const struct sun4m_hwdef ss4_hwdef = {
+         .iommu_base   = 0x10000000,
++        .iommu_pad_base = 0x10004000,     /* as on the SS-5 */
++        .iommu_pad_len  = 0x0fffb000,
+         .tcx_base     = 0x50000000,
++        .tcx_vram_size = 0x00200000,      /* the SS-4 OBP writes at DFB8 + 1 MB */
+         .cs_base      = 0x6c000000,
+         .slavio_base  = 0x70000000,
+         .ms_kb_base   = 0x71000000,
+@@ -1599,6 +1603,7 @@
+         .apc_base     = 0x6a000000,
+         .aux1_base    = 0x71900000,
+         .aux2_base    = 0x71910000,
++        .afx_base     = 0x6e000000,       /* the SS-4 OBP probes it, as the SS-5's does */
+         .nvram_machine_id = 0x80,
+         .machine_id = ss4_id,
+         .iommu_version = 0x05000000,

@@ -8,7 +8,8 @@ boot to the desktop on two emulated machines:
 
 The SS-20's NEXTSTEP and OPENSTEP 4.2 disks also boot to the login panel on
 QEMU's **SPARCstation 5** (`-M SS-5`, no sound). The NEXTSTEP disk boots to
-the desktop on QEMU's **SPARCstation 10** (`-M SS-10`).
+the desktop on QEMU's **SPARCstation 10** (`-M SS-10`) and **SPARCstation 4**
+(`-M SS-4`).
 
 This is a personal fork, published as a patch set. It is **not** an upstream
 QEMU submission. See [About these patches](#about-these-patches).
@@ -62,7 +63,7 @@ the order below.
 | `11-harmony-volume-mute.patch` | HP 715 sound volume: applies the Harmony GAINCTL output attenuation (left bits 6-11, right bits 0-5, 1.5 dB steps) and mutes when the driver turns all outputs off (bits 25-27), so NEXTSTEP's volume, balance and mute work |
 | `12-hppa-recovery-counter.patch` | ostrich's recovery counter (their 0030), merged with patches 08 and 09: CR0 counts down while PSW R is set and raises the recovery-counter trap, which NEXTSTEP uses for `PT_STEP`. gdb's `stepi`, `next`, `step` and stepping over calls now work; before, the first step ran the program to its end. Known issue: `next` off the end of `main` into crt0 never returns (Ctrl-C, then `kill`) |
 
-### SPARCstation 20, 10 and 5 (`patches/sparc/`)
+### SPARCstation 20, 10, 5 and 4 (`patches/sparc/`)
 
 | Patch | What it does |
 |---|---|
@@ -80,6 +81,7 @@ the order below.
 | `12-dbri-fcode-fixed-reg.patch` | The DBRI FCode gives its registers as slot offset 0x10000 instead of the probe address + 0x10000, so the node is the same whichever address the firmware probed the PROM at (Sun OBP: 0, OpenBIOS: 0x1000) |
 | `13-microsparc-ii-pte-mask.patch` | ostrich's 0025, unchanged: the microSPARC II (SS-5 CPU) ignores PTE bits 31:27, as its manual specifies. NEXTSTEP's boot loader sets them when it maps the TCX; without this the SS-5 stops with "Data Access Error" when the `boot:` countdown ends. Other CPU models are unchanged |
 | `14-sun4m-ss10-onboard-devices.patch` | SS-10 board: the same VSIMM register addresses, parallel port and DBRI as the SS-20. The shared OpenBoot 2.25 code probes the VSIMM addresses as memory banks 4-7, so without them POST stops at "Probing Memory Bank #4 Data Access Error"; without the parallel port and DBRI the NEXTSTEP kernel panics in `sbus_attach` ("Data access exception"). Sound on the SS-10 is untested |
+| `15-sun4m-ss4-afx-tcx-vram.patch` | SS-4 board: the SS-5's AFX register and IOMMU padding, and 2 MB of TCX memory (other machines keep 1 MB). OpenBoot 2.20 probes the AFX and writes 1 MB into the TCX's 8-bit plane; without them it prints "Data Access Error" and stops at `ok` |
 
 ### OpenBIOS for the SS-20 (`patches/openbios/`)
 
@@ -127,7 +129,8 @@ You need your own copies of:
 - for the SS-20, either a SPARCstation 20 OpenBoot 2.25 PROM image, or the
   patched OpenBIOS built above,
 - for the SS-5, a SPARCstation 5 OpenBoot PROM image (tested: 2.15),
-- for the SS-10, a SPARCstation 10 OpenBoot PROM image (tested: 2.25).
+- for the SS-10, a SPARCstation 10 OpenBoot PROM image (tested: 2.25),
+- for the SS-4, a SPARCstation 4 OpenBoot PROM image (tested: 2.20).
 
 None of these is included, except as source for OpenBIOS.
 
@@ -144,6 +147,9 @@ QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso ROM=/path/to/ss5
 # SS-10, booting the SS-20's NEXTSTEP disk
 QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso ROM=/path/to/ss10_v2.25.rom MACH=SS-10 \
   NVRAM=ss10-nvram.bin VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
+# SS-4, booting the SS-20's NEXTSTEP disk
+QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso ROM=/path/to/ss4.bin MACH=SS-4 \
+  MEM=128 NVRAM=ss4-nvram.bin VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
 # SS-20 with OpenBIOS instead of Sun's PROM
 QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso \
   OPENBIOS=/path/to/openbios-builtin.elf VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
@@ -213,6 +219,9 @@ Tips:
   "Data Access Error" at once). A fresh NVRAM net-boots, as on the SS-5: press
   Stop-A and set `diag-switch?` false and `boot-device` disk. This ROM's
   reset command is `reset`, not `reset-all`. Tested with 512 MB.
+- **SS-4:** needs patch 15. Set up its NVRAM as for the SS-5; an SS-5 NVRAM
+  file also works as-is (same machine ID). POST still prints "Invalid sbus
+  slot number 5", which does no harm. Tested with 128 MB.
 - **SS-20 helpers:** `boot-ss20.sh` exposes the serial console and the QEMU
   monitor as plain files through `conbridge.py`: append to `cmd.txt` or
   `mon.txt`, and read `console.log` or `monitor.log`.
