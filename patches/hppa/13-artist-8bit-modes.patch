@@ -1,0 +1,76 @@
+Artist: NEXTSTEP's 8-bit display modes (RGB:256/8 and BW:8).
+
+- Reset leaves the direct-colour (24-bit) mode, so a restart into an 8-bit
+  mode uses the colour map again instead of showing wrong colours.
+- Bitmap access 0x1360: reads added, and 1- and 2-byte accesses touch only
+  their own pixels (NEXTSTEP saves and restores the screen under the pointer
+  a byte at a time; whole-word writes left black trails).
+
+--- a/hw/display/artist.c
++++ b/hw/display/artist.c
+@@ -969,7 +969,24 @@
+         break;
+ 
+     case 0x1360: /* linux */
+-        artist_vram_write4(s, buf, get_vram_offset(s, buf, pos, posy), data);
++        if (size == 4) {
++            artist_vram_write4(s, buf, get_vram_offset(s, buf, pos, posy),
++                               data);
++        } else {
++            /*
++             * NS33: one pixel per byte address.  NEXTSTEP's 8-bit modes
++             * save and restore the screen under the pointer with byte
++             * accesses; writing a whole word put three black pixels
++             * beside each one.
++             */
++            int off = get_vram_offset(s, buf, pos, posy);
++            for (int i = 0; i < size; i++) {
++                artist_rop8(s, buf, off + i, data >> (8 * (size - 1 - i)));
++            }
++            if (off < buf->size) {
++                memory_region_set_dirty(&buf->mr, off, size);
++            }
++        }
+         pos += 4;
+         break;
+ 
+@@ -1042,6 +1059,23 @@
+         val = bswap32(*(uint32_t *)(buf->data + offset));
+         break;
+ 
++    case 0x1360:
++        /*
++         * NS33: four 8-bit pixels per word, addressed by pixel as the
++         * 0x1360 write does.  NEXTSTEP's RGB:256/8 and BW:8 modes save
++         * the screen under the pointer this way.
++         */
++        offset = get_vram_offset(s, buf, addr, 0);
++        if (offset + size > buf->size) {
++            val = 0;
++        } else {
++            val = 0;
++            for (unsigned int i = 0; i < size; i++) {
++                val = (val << 8) | buf->data[offset + i];
++            }
++        }
++        break;
++
+     case 0xbba0:
+         if (offset >= buf->size) {
+             val = 0;
+@@ -1718,6 +1752,15 @@
+ 
+ static void artist_reset(DeviceState *qdev)
+ {
++    ARTISTState *s = ARTIST(qdev);
++
++    /*
++     * NS33: forget NEXTSTEP's direct-colour mode, so that after a restart
++     * in an 8-bit mode (RGB:256/8, BW:8) pixels go through the colour map
++     * again.  The next RGB-mode write turns it back on.
++     */
++    s->rgb332 = false;
++    s->rgb24_pending = false;
+ }
+ 
+ static void artist_class_init(ObjectClass *klass, const void *data)

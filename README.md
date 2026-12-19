@@ -20,7 +20,7 @@ QEMU submission. See [About these patches](#about-these-patches).
 |---|---|---|
 | Install from CD | yes | yes |
 | Boot to the desktop | yes | yes |
-| Graphics | Artist, 1024 × 768 × 24 by default (WIDTH/HEIGHT up to 2048 × 1536) | TCX (S24), 1024 × 768 × 24 |
+| Graphics | Artist, 1024 × 768 × 24 by default (WIDTH/HEIGHT up to 2048 × 1536); 256 colours and greyscale also work (Configure.app: RGB:256/8 or BW:8) | TCX (S24), 1024 × 768 × 24 |
 | Keyboard and mouse | PS/2 | Sun Type 5 and Sun mouse |
 | Ethernet | i82596; ping works | Lance; ping works |
 | Sound | Harmony, works | DBRI + CS4215, works |
@@ -64,6 +64,7 @@ the order below.
 | `10-artist-24bit-and-blits.patch` | Artist graphics for the User Patch 3 WindowServer: keeps a 24-bit copy of the screen so NEXTSTEP's RGB:888/32 mode shows true color (the real 8-plane Artist, and QEMU before this, reduce it to 256 colors); takes RGB-mode fill colours from TRANSFER_DATA (the desktop was navy 0x000055 instead of 0x555577); adds the block-move source trigger (0x100b08) it uses to move windows; and makes the drawing-state registers (bitmap access, colors, plane mask, raster op) readable, since it saves and restores them. Without the last two, moved windows lost their contents and left copies behind |
 | `11-harmony-volume-mute.patch` | HP 715 sound volume: applies the Harmony GAINCTL output attenuation (left bits 6-11, right bits 0-5, 1.5 dB steps) and mutes when the driver turns all outputs off (bits 25-27), so NEXTSTEP's volume, balance and mute work |
 | `12-hppa-recovery-counter.patch` | ostrich's recovery counter (their 0030), merged with patches 08 and 09: CR0 counts down while PSW R is set and raises the recovery-counter trap, which NEXTSTEP uses for `PT_STEP`. gdb's `stepi`, `next`, `step` and stepping over calls now work; before, the first step ran the program to its end. Known issue: `next` off the end of `main` into crt0 never returns (Ctrl-C, then `kill`) |
+| `13-artist-8bit-modes.patch` | Artist graphics in NEXTSTEP's 8-bit modes (RGB:256/8, BW:8): a reset leaves patch 10's 24-bit mode, so after switching in Configure.app and restarting, colours go through the colour map again (they came out wrong); and bitmap access 0x1360, which NEXTSTEP uses a byte at a time to save and restore the screen under the pointer, can be read and writes only the pixels addressed (whole-word writes left black pointer trails) |
 
 ### SPARCstation 20, 10, 5 and 4 (`patches/sparc/`)
 
