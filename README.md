@@ -221,7 +221,8 @@ Tips:
   reset command is `reset`, not `reset-all`. Tested with 512 MB.
 - **SS-4:** needs patch 15. Set up its NVRAM as for the SS-5; an SS-5 NVRAM
   file also works as-is (same machine ID). POST still prints "Invalid sbus
-  slot number 5", which does no harm. Tested with 128 MB.
+  slot number 5", which does no harm. Tested with 128 MB. Networking works;
+  there is no sound, since the CS4231 is only a stub, as on the SS-5.
 - **SS-20 helpers:** `boot-ss20.sh` exposes the serial console and the QEMU
   monitor as plain files through `conbridge.py`: append to `cmd.txt` or
   `mon.txt`, and read `console.log` or `monitor.log`.
