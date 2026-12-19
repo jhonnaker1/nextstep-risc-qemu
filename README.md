@@ -24,7 +24,7 @@ QEMU submission. See [About these patches](#about-these-patches).
 | Keyboard and mouse | PS/2 | Sun Type 5 and Sun mouse |
 | Ethernet | i82596; ping works | Lance; ping works |
 | Sound | Harmony, works | DBRI + CS4215, works |
-| Memory | 256 MB by default (MEM=) | 512 MB by default (MEM=) |
+| Memory | 256 MB by default (MEM=) | 512 MB by default (MEM=; 256 MB also tested) |
 | Firmware | patched SeaBIOS-hppa | Sun OBP 2.25, or the free OpenBIOS (patched) |
 
 ### Known problems
@@ -86,6 +86,7 @@ the order below.
 | `17-tcx-fcode-sbus-level-7.patch` | QEMU's TCX FCode also claimed SBus level 5. NEXTSTEP keeps one handler per level, so the TCX driver got the sound chip's interrupt, couldn't clear it, and the SS-5 froze on the first beep. The FCode is patched to level 7 as it loads (QEMU's TCX raises no interrupts) |
 | `18-sun4m-ss10-dbri-slot-f.patch` | SS-10 sound: its OpenBoot 2.25 reads the DBRI's FCode at SBus slot f offset 0 and its registers at f,8010000, not the SS-20's e,0 and e,10000, so with the DBRI at the SS-20's place it built no sound node. The SS-10's DBRI moves there; the SS-20 is unchanged |
 | `19-sun4m-ss4-afx-cs4231.patch` | SS-4 sound: OpenBoot 2.20 creates its `SUNW,CS4231` node only if the first byte at the AFX address is non-zero, so the SS-4's AFX now reads 0xff there (the SS-5's stays 0). The SS-4 also needs the NVRAM change below |
+| `20-sun4m-ecc-empty-simm-slots.patch` | SS-10 and SS-20 with less than 512 MB: their OpenBoot probes all eight SIMM slots (the first 512 MB), and QEMU made the empty ones trap, so POST stopped with "Data Access Error" and a black screen. Empty slots now read as zero, as on machines without ECC. Tested: SS-20 with 256 MB |
 
 ### OpenBIOS for the SS-20 (`patches/openbios/`)
 
@@ -183,8 +184,17 @@ Tips:
   OpenBIOS banner, and start again without `OPENBIOS_BOOT`. Keep
   `QEMU_ESP_IRQ_DELAY_US` (the script sets it): without it the SCSI interrupt
   races its driver and the boot hangs.
-- **Fresh install (NEXTSTEP 3.3 under OpenBIOS, OPENSTEP 4.2 under either
-  ROM):** the installer writes `/dev/sd0a` (the CD) as root in
+- **CD at SCSI target 6:** under Sun's ROM the script puts the CD at target
+  6, where the ROM's `cdrom` alias and a real Sun expect it (`CDUNIT=` to
+  change; OpenBIOS runs keep target 2). It is attached with
+  `-device scsi-cd`, so QEMU adds no empty default CD-ROM at target 2.
+  NEXTSTEP numbers SCSI disks in target order, so the hard disk at target 3
+  is `sd0` and root in `/etc/fstab` is `/dev/sd0a`. Disks set up with the
+  CD at target 2 (earlier versions of this script, and OpenBIOS) have
+  `/dev/sd1a`: change that line to `sd0a`, or run them with `CDUNIT=2`.
+  To swap CDs from the QEMU monitor: `change cd FILE`.
+- **Fresh install with the CD at target 2 (NEXTSTEP 3.3 under OpenBIOS, or
+  `CDUNIT=2`):** the installer writes `/dev/sd0a` (the CD) as root in
   `/private/etc/fstab`, but the hard disk is `sd1`. Root then
   stays read-only, and startup stalls in every service that writes to disk.
   Change the line to `/dev/sd1a / 4.3 rw,noquota,noauto 0 1` before the
@@ -193,10 +203,10 @@ Tips:
   image with QEMU stopped.
 - **OPENSTEP 4.2 on the same SS-20:** the 4.2 User CD installs with Sun's ROM
   (OpenBIOS untested). Pass the CD as `ISO=` and a new `DISK=` (and a separate
-  `NVRAM=` copy to keep your NEXTSTEP settings). At `ok`, type `boot disk2`:
-  the ROM's `cdrom` alias is SCSI target 6, but the script puts the CD at
-  target 2. After the CD stage the ROM boots the disk by itself; fix `fstab`
-  as described above before the second stage.
+  `NVRAM=` copy to keep your NEXTSTEP settings). At `ok`, type `boot cdrom`.
+  After the CD stage the ROM boots the disk by itself. With the CD at target
+  6 the installer's `/dev/sd0a` should be right as it stands (installing this
+  way is untested; with `CDUNIT=2`, fix `fstab` as described above).
 - **Solaris on the same SS-20:** Solaris 2.5.1, 2.6 and 7 disks installed
   at SCSI target 0 boot to login and OpenWindows with the patched QEMU and
   OpenBIOS. Pass `DISKUNIT=0 DISKFMT=qcow2` (for qcow2 images) and
@@ -277,8 +287,9 @@ Tips:
   "root domain: no parent". SimpleNetworkStarter
   also adds a `/machines` entry for the host and drops `TIME=-NO-` from
   `/etc/hostconfig`.
-- **Root disk:** `/etc/fstab` with root on `/dev/sd1a`, the hard disk at SCSI
-  target 3 (SS-20) or 0 (715), since the CD is `sd0`.
+- **Root disk:** `/etc/fstab` with root on the hard disk: `/dev/sd0a` on the
+  Sun machines with the CD at target 6 (`/dev/sd1a` with it at target 2), and
+  `/dev/sd1a` on the HP 715 (disk at target 0, CD `sd0`).
 - **Sun sound:** add "Sun Audio" in Configure.app. The one driver covers the
   DBRI (SS-10, SS-20) and the CS4231 (SS-4, SS-5), so the SS-20 disk has
   sound on all four machines.

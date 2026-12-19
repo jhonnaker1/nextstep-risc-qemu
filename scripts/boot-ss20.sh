@@ -28,6 +28,10 @@ fi
 export QEMU_ESP_IRQ_DELAY_US=${QEMU_ESP_IRQ_DELAY_US:-200}   # see sun4m/esp patches
 QEMU=${QEMU:-qemu-system-sparc}
 DISK=${DISK:-ns33-sparc.img}
+# The CD is at SCSI target 6, where Sun's ROM (cdrom alias) and a real Sun put it, so the disk
+# at target 3 is NEXTSTEP's sd0 (fstab root /dev/sd0a). Under OpenBIOS it stays at 2. It is a
+# -device so QEMU adds no empty default CD-ROM at target 2 (monitor: change cd FILE).
+CDUNIT=${CDUNIT:-$([[ -n $OPENBIOS ]] && echo 2 || echo 6)}
 # DISK may carry drive options ("disk.img,snapshot=on"): test and create only the file part
 [[ -f ${DISK%%,*} ]] || qemu-img create -f raw "${DISK%%,*}" 2G
 # Sun's ROM keeps its settings in a persistent NVRAM file (grown by QEMU). OpenBIOS gets
@@ -43,7 +47,8 @@ python3 -I conbridge.py & BR=$!
 trap "kill $BR 2>/dev/null" EXIT
 "$QEMU" -M ${MACH:-SS-20} -m ${MEM:-512} "${BIOSARGS[@]}" -vga ${VGA:-none} -display ${DISP:-none} ${GFX:+-g} ${GFX} \
   -drive file="$DISK",format=${DISKFMT:-raw},if=scsi,bus=0,unit=${DISKUNIT:-3} \
-  -drive file="$ISO",format=raw,if=scsi,bus=0,unit=2,media=cdrom,readonly=on \
+  -drive file="$ISO",format=raw,if=none,id=cd,media=cdrom,readonly=on \
+  -device scsi-cd,drive=cd,bus=scsi.0,scsi-id=$CDUNIT \
   -audiodev coreaudio,id=snd0 \
   "${NVARGS[@]}" \
   -serial pipe:con -monitor pipe:mon "$@"

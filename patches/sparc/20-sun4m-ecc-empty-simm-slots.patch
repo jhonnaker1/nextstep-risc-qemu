@@ -1,0 +1,29 @@
+Subject: [PATCH] sun4m: empty SIMM slots below 512 MB on ECC machines
+
+With an ECC memory controller (SS-10, SS-20), QEMU leaves the space above
+RAM unmapped, so accesses there trap. Sun's OpenBoot 2.25 probes all eight
+SIMM slots, the first 512 MB, and with less RAM it stops with "Data Access
+Error" at the first empty slot, then moves its console to the serial port
+(the screen stays black). 512 MB fills every slot, so it was not seen
+before. Map an empty slot from the end of RAM to 512 MB, as is already done
+up to max_mem on machines without ECC. With 256 MB the ROM reports "256 MB
+memory installed" and NEXTSTEP boots. 512 MB and larger are unchanged.
+
+--- a/hw/sparc/sun4m.c
++++ b/hw/sparc/sun4m.c
+@@ -1041,6 +1041,15 @@
+         empty_slot_init("ecc", machine->ram_size,
+                         hwdef->max_mem - machine->ram_size);
+     }
++    /*
++     * With ECC, missing RAM traps.  Sun's OBP (SS-10/SS-20) probes all eight
++     * SIMM slots, the first 512 MB, and stops with "Data Access Error" when
++     * an empty one traps, so let empty slots there read as zero instead.
++     */
++    else if (machine->ram_size < 0x20000000) {
++        empty_slot_init("simm", machine->ram_size,
++                        0x20000000 - machine->ram_size);
++    }
+ 
+     prom_init(hwdef->slavio_base, machine->firmware);
+ 
