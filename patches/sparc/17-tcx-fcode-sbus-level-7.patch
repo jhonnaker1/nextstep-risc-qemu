@@ -1,0 +1,59 @@
+Subject: [PATCH] tcx: move the TCX FCode's interrupt to SBus level 7
+
+QEMU's TCX FCode gives the TCX "interrupts 5" / "intr 0x39" (SBus level 5,
+PIL 9). NEXTSTEP keeps one handler per intr value, and level 5 is also the
+SS-5's CS4231. Its TCX driver then took the audio interrupt, could not clear
+it, and the machine froze on the first sound. Patch the two literals to
+level 7 (0x3d) as the FCode is loaded; QEMU's TCX raises no interrupts, and
+the FCode checksum is recomputed as before.
+
+The SS-4's TCX is on the board and its ROM builds the node itself, so this
+does not reach it; the SS-4 NVRAM in the README makes the same change.
+
+--- a/hw/display/tcx.c
++++ b/hw/display/tcx.c
+@@ -162,6 +162,36 @@
+     }
+ }
+ 
++/*
++ * The FCode puts the TCX on SBus level 5 (intr 0x39, PIL 9).  NEXTSTEP keeps
++ * one handler per intr value, and level 5 is also the SS-5's CS4231 sound
++ * chip, so its audio interrupt would reach the TCX driver and never be
++ * cleared.  The TCX raises no interrupts here: move it to level 7 (0x3d).
++ */
++static void tcx_patch_fcode_irq(uint8_t *rom, int len)
++{
++    /* b(lit) 0x39 encode-int 0 encode-int encode+ b(") "intr" */
++    static const uint8_t intr[] = {
++        0x10, 0x00, 0x00, 0x00, 0x39, 0x01, 0x11, 0xa5, 0x01, 0x11,
++        0x01, 0x12, 0x12, 0x04, 'i', 'n', 't', 'r'
++    };
++    /* b(lit) 5 encode-int b(") "interrupts" */
++    static const uint8_t ints[] = {
++        0x10, 0x00, 0x00, 0x00, 0x05, 0x01, 0x11, 0x12, 0x0a,
++        'i', 'n', 't', 'e', 'r', 'r', 'u', 'p', 't', 's'
++    };
++    uint8_t *q;
++
++    q = memmem(rom, len, intr, sizeof(intr));
++    if (q) {
++        q[4] = 0x3d;
++    }
++    q = memmem(rom, len, ints, sizeof(ints));
++    if (q) {
++        q[4] = 0x07;
++    }
++}
++
+ /* The FCode header holds a 16 bit sum of everything after the header. */
+ static void tcx_fix_fcode_checksum(uint8_t *rom, int len)
+ {
+@@ -879,6 +909,7 @@
+             tcx_patch_fcode_default(rom, len, 0x05, s->width);
+             tcx_patch_fcode_fbsize(rom, len,
+                                    ROUND_UP(s->width * s->height, 0x1000));
++            tcx_patch_fcode_irq(rom, len);
+             if (s->depth == 24 && getenv("TCX_HIDE_8BIT")) {
+                 /*
+                  * Guests take the absence of "tcx-8-bit" to mean a 24 bit

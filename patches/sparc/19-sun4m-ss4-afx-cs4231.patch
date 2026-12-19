@@ -1,0 +1,74 @@
+Subject: [PATCH] sun4m: SS-4 AFX reads non-zero so OBP builds the CS4231 node
+
+The SS-4's OpenBoot 2.20 creates its SUNW,CS4231 node only if the first byte
+at the AFX address (0x6e000000) is non-zero; QEMU's AFX is zeroed RAM, so
+there was no node and NEXTSTEP's Sound preferences were greyed out. Add a
+"byte0" property to the AFX device and an afx_byte0 board field, and set it
+to 0xff on the SS-4. The SS-5 keeps 0.
+
+--- a/hw/sparc/sun4m.c
++++ b/hw/sparc/sun4m.c
+@@ -99,6 +99,7 @@
+     hwaddr bpp_base, dbri_base, sx_base;
+     uint32_t tcx_vram_size;   /* 0: 1 MB */
+     bool dbri_prom_at_0;      /* DBRI FCode at dbri_base, not dbri_base + 0x1000 */
++    uint8_t afx_byte0;        /* first byte the AFX address reads as */
+     struct {
+         hwaddr reg_base, vram_base;
+     } vsimm[MAX_VSIMMS];
+@@ -648,15 +649,17 @@
+     SysBusDevice parent_obj;
+ 
+     MemoryRegion mem;
++    uint8_t byte0;
+ };
+ 
+ /* SS-5 TCX AFX register */
+-static void afx_init(hwaddr addr)
++static void afx_init(hwaddr addr, uint8_t byte0)
+ {
+     DeviceState *dev;
+     SysBusDevice *s;
+ 
+     dev = qdev_new(TYPE_TCX_AFX);
++    qdev_prop_set_uint8(dev, "byte0", byte0);
+     s = SYS_BUS_DEVICE(dev);
+     sysbus_realize_and_unref(s, &error_fatal);
+ 
+@@ -672,13 +675,19 @@
+         return;
+     }
+     sysbus_init_mmio(dev, &s->mem);
++    ((uint8_t *)memory_region_get_ram_ptr(&s->mem))[0] = s->byte0;
+ }
++
++static const Property afx_properties[] = {
++    DEFINE_PROP_UINT8("byte0", AFXState, byte0, 0),
++};
+ 
+ static void afx_class_init(ObjectClass *oc, const void *data)
+ {
+     DeviceClass *dc = DEVICE_CLASS(oc);
+ 
+     dc->realize = afx_realize;
++    device_class_set_props(dc, afx_properties);
+ }
+ 
+ static const TypeInfo afx_info = {
+@@ -1052,7 +1061,7 @@
+     }
+ 
+     if (hwdef->afx_base) {
+-        afx_init(hwdef->afx_base);
++        afx_init(hwdef->afx_base, hwdef->afx_byte0);
+     }
+ 
+     iommu_init(hwdef->iommu_base, hwdef->iommu_version, slavio_irq[30]);
+@@ -1618,6 +1627,7 @@
+         .aux1_base    = 0x71900000,
+         .aux2_base    = 0x71910000,
+         .afx_base     = 0x6e000000,       /* the SS-4 OBP probes it, as the SS-5's does */
++        .afx_byte0    = 0xff,             /* OBP builds SUNW,CS4231 only if non-zero */
+         .nvram_machine_id = 0x80,
+         .machine_id = ss4_id,
+         .iommu_version = 0x05000000,

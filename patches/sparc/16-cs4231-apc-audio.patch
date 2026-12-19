@@ -1,0 +1,775 @@
+Subject: [PATCH] audio/cs4231: CS4231 codec and APC DMA for the SS-4 and SS-5
+
+QEMU's CS4231 was a register stub, so NEXTSTEP's SunSS5Audio driver found
+the chip but nothing played. Emulate the codec's indexed registers and the
+APC DMA engine the SS-4 and SS-5 use:
+
+- APC playback and capture channels with current/next address and count
+  registers; writing both next registers queues a buffer, and the engine
+  raises PI/PD (or PM when nothing is queued) as buffers start and finish.
+  CSR status bits are write-one-to-clear; RESET and PPAUSE are handled.
+- A 5 ms timer moves samples at the codec's rate (crystal and divider from
+  I8) through the IOMMU: unsigned 8-bit, mu-law, A-law and 16-bit little-
+  or big-endian, mono or stereo, gated by PEN (I9) and scaled by the
+  I6/I7 output attenuation and mute. Output goes to the -audiodev with id
+  snd0 (else QEMU's default audio), as for the DBRI; capture returns silence.
+- Codec identification as NEXTSTEP expects (I12 MODE2, I25 version).
+- CS4231_DEBUG=1 logs register writes, buffer loads and IRQ changes.
+
+The interrupt moves from slavio bit 5 to bit 11: SBus level 5, PIL 9, which
+is what both ROMs put in the node's "intr" (0x39). NEXTSTEP dispatches by
+that value, so on bit 5 the driver's handler never ran.
+
+--- a/hw/audio/cs4231.c
++++ b/hw/audio/cs4231.c
+@@ -1,7 +1,9 @@
+ /*
+- * QEMU Crystal CS4231 audio chip emulation
++ * QEMU Crystal CS4231 audio chip emulation, with the Sun APC DMA controller
++ * used on the SPARCstation 4 and 5.
+  *
+  * Copyright (c) 2006 Fabrice Bellard
++ * APC DMA and playback added for NEXTSTEP on the SS-5, 2026
+  *
+  * Permission is hereby granted, free of charge, to any person obtaining a copy
+  * of this software and associated documentation files (the "Software"), to deal
+@@ -22,16 +24,33 @@
+  * THE SOFTWARE.
+  */
+ 
++/*
++ * Register window (32-bit slots; the codec registers answer on any byte lane):
++ *   0x00 IAR   codec index address (INIT 0x80, MCE 0x40, TRD 0x20, index 0-31)
++ *   0x04 IDR   codec indexed data
++ *   0x08 STAT  codec status (INT 0x01); any write clears codec interrupts
++ *   0x0c PIO   codec PIO data (unused)
++ *   0x10 CSR   APC control/status
++ *   0x20 CVA / 0x24 CC / 0x28 CNVA / 0x2c CNC    capture current/next
++ *   0x30 PVA / 0x34 PC / 0x38 PNVA / 0x3c PNC    playback current/next
++ * DMA addresses are SBus DVMA addresses, translated by the IOMMU.
++ * CS4231_DEBUG=1 logs DMA and format changes to stderr.
++ */
++
+ #include "qemu/osdep.h"
++#include <math.h>
++#include "qapi/error.h"
++#include "qemu/timer.h"
++#include "qemu/audio.h"
++#include "hw/core/irq.h"
+ #include "hw/core/sysbus.h"
++#include "hw/sparc/sun4m_iommu.h"
++#include "system/dma.h"
+ #include "migration/vmstate.h"
+ #include "qemu/module.h"
+-#include "trace.h"
+ #include "qom/object.h"
++#include "trace.h"
+ 
+-/*
+- * In addition to Crystal CS4231 there is a DMA controller on Sparc.
+- */
+ #define CS_SIZE 0x40
+ #define CS_REGS 16
+ #define CS_DREGS 32
+@@ -39,22 +58,429 @@
+ 
+ #define TYPE_CS4231 "sun-CS4231"
+ typedef struct CSState CSState;
+-DECLARE_INSTANCE_CHECKER(CSState, CS4231,
+-                         TYPE_CS4231)
++DECLARE_INSTANCE_CHECKER(CSState, CS4231, TYPE_CS4231)
+ 
++/* APC CSR bits */
++#define APC_IP      0x00800000  /* interrupt pending */
++#define APC_PI      0x00400000  /* playback interrupt (next loaded) */
++#define APC_CI      0x00200000  /* capture interrupt */
++#define APC_EI      0x00100000  /* error interrupt */
++#define APC_IE      0x00080000
++#define APC_PIE     0x00040000
++#define APC_CIE     0x00020000
++#define APC_EIE     0x00010000
++#define APC_PMI     0x00008000  /* playback pipe empty interrupt */
++#define APC_PM      0x00004000  /* playback pipe empty */
++#define APC_PD      0x00002000  /* playback next slot free */
++#define APC_PMIE    0x00001000
++#define APC_CM      0x00000800  /* capture overrun / stopped */
++#define APC_CD      0x00000400  /* capture next slot free */
++#define APC_CMI     0x00000200
++#define APC_CMIE    0x00000100
++#define APC_PPAUSE  0x00000080
++#define APC_CPAUSE  0x00000040
++#define APC_CODEC_PDN 0x00000020
++#define APC_PDMA_GO 0x00000008
++#define APC_CDMA_GO 0x00000004
++#define APC_RESET   0x00000001
++
++#define APC_INTR_W1C (APC_IP | APC_PI | APC_CI | APC_EI | APC_PMI | APC_CMI)
++#define APC_STATE_RO (APC_PM | APC_PD | APC_CM | APC_CD)
++
++/* register slots (addr >> 2) */
++enum { R_IAR, R_IDR, R_STAT, R_PIO, R_CSR,
++       R_CVA = 8, R_CC, R_CNVA, R_CNC, R_PVA, R_PC, R_PNVA, R_PNC };
++
++#define CS_VER 0xa0
++#define CS_CDC_VER 0x8a
++
++#define TICK_NS (5 * SCALE_MS)
++#define RING_FRAMES 16384
++
++typedef struct APCChan {
++    uint32_t va, cnt;           /* current buffer: address, bytes left */
++    uint32_t nva, ncnt;         /* next buffer */
++    bool cur_valid, next_valid;
++    bool nva_w, ncnt_w;         /* written since the last load */
++} APCChan;
++
+ struct CSState {
+     SysBusDevice parent_obj;
+-
+     MemoryRegion iomem;
+     qemu_irq irq;
++    AddressSpace *as;
+     uint32_t regs[CS_REGS];
+     uint8_t dregs[CS_DREGS];
++
++    APCChan play, capt;
++    QEMUTimer *timer;
++    int64_t last_ns;
++    uint64_t frac;
++    bool debug;
++
++    AudioBackend *audio_be;
++    SWVoiceOut *voice;
++    uint32_t voice_rate;
++    int16_t ring[RING_FRAMES * 2];
++    uint32_t ring_r, ring_w;
+ };
+ 
+-#define CS_RAP(s) ((s)->regs[0] & CS_MAXDREG)
+-#define CS_VER 0xa0
+-#define CS_CDC_VER 0x8a
++#define CS_RAP(s) ((s)->regs[R_IAR] & CS_MAXDREG)
++
++#define DPRINTF(s, fmt, ...) do { \
++        if ((s)->debug) { \
++            fprintf(stderr, "cs4231 %8.3f: " fmt "\n", \
++                    qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 1e6, \
++                    ## __VA_ARGS__); \
++        } \
++    } while (0)
++
++static void cs_update_irq(CSState *s)
++{
++    uint32_t c = s->regs[R_CSR];
++    bool lvl = ((c & APC_PI) && (c & APC_PIE)) ||
++               ((c & APC_CI) && (c & APC_CIE)) ||
++               ((c & APC_EI) && (c & APC_EIE)) ||
++               ((c & APC_PMI) && (c & APC_PMIE)) ||
++               ((c & APC_CMI) && (c & APC_CMIE));
++
++    if (lvl != !!(s->regs[R_CSR] & APC_IP)) {
++        DPRINTF(s, "irq %d (CSR %08x)", lvl, c);
++    }
++    if (lvl) {
++        s->regs[R_CSR] |= APC_IP;
++    } else {
++        s->regs[R_CSR] &= ~APC_IP;
++    }
++    qemu_set_irq(s->irq, lvl);
++}
++
++/* Codec sample rate from I8 (playback) or I28 (capture): CSS bit 0, CFS 1-3 */
++static uint32_t cs_rate(uint8_t fmt)
++{
++    static const uint32_t x1[8] = { 8000, 16000, 27429, 32000,
++                                    54857, 64000, 48000, 9600 };
++    static const uint32_t x2[8] = { 5513, 11025, 18900, 22050,
++                                    37800, 44100, 33075, 6615 };
++    int cfs = (fmt >> 1) & 7;
++    return (fmt & 1) ? x2[cfs] : x1[cfs];
++}
++
++/* bytes per frame: format in bits 5-7, stereo in bit 4 */
++static int cs_frame_bytes(uint8_t fmt)
++{
++    int ch = (fmt & 0x10) ? 2 : 1;
++    switch ((fmt >> 5) & 7) {
++    case 2: /* 16-bit signed little-endian */
++    case 6: /* 16-bit signed big-endian */
++        return 2 * ch;
++    default: /* 8-bit linear, mu-law, A-law; ADPCM approximated */
++        return ch;
++    }
++}
++
++static int16_t ulaw_to_s16(uint8_t u)
++{
++    int t;
++    u = ~u;
++    t = ((u & 0x0f) << 3) + 0x84;
++    t <<= (u & 0x70) >> 4;
++    return (u & 0x80) ? (0x84 - t) : (t - 0x84);
++}
++
++static int16_t alaw_to_s16(uint8_t a)
++{
++    int t, seg;
++    a ^= 0x55;
++    t = (a & 0x0f) << 4;
++    seg = (a & 0x70) >> 4;
++    switch (seg) {
++    case 0:
++        t += 8;
++        break;
++    case 1:
++        t += 0x108;
++        break;
++    default:
++        t += 0x108;
++        t <<= seg - 1;
++    }
++    return (a & 0x80) ? t : -t;
++}
++
++static int16_t cs_sample(uint8_t fmt, const uint8_t *p)
++{
++    switch ((fmt >> 5) & 7) {
++    case 0:
++        return (int16_t)((p[0] - 0x80) << 8);
++    case 1:
++        return ulaw_to_s16(p[0]);
++    case 2:
++        return (int16_t)(p[0] | (p[1] << 8));
++    case 3:
++        return alaw_to_s16(p[0]);
++    case 6:
++        return (int16_t)((p[0] << 8) | p[1]);
++    default:
++        return 0;
++    }
++}
++
++/* DAC output attenuation, I6/I7: 1.5 dB steps, bit 7 mutes */
++static int32_t cs_gain(uint8_t r)
++{
++    static int32_t tab[64];
++    if (!tab[0]) {
++        for (int i = 0; i < 64; i++) {
++            tab[i] = (int32_t)(32768.0 * pow(10.0, -1.5 * i / 20.0));
++        }
++    }
++    return (r & 0x80) ? 0 : tab[r & 0x3f];
++}
++
++static void cs_audio_cb(void *opaque, int avail)
++{
++    CSState *s = opaque;
++
++    while (avail >= 4 && s->ring_r != s->ring_w) {
++        uint32_t idx = s->ring_r % RING_FRAMES;
++        uint32_t n = MIN(s->ring_w - s->ring_r, RING_FRAMES - idx);
++        size_t w;
++
++        n = MIN(n, (uint32_t)avail / 4);
++        w = audio_be_write(s->audio_be, s->voice, &s->ring[idx * 2], n * 4);
++        if (w == 0) {
++            break;
++        }
++        s->ring_r += w / 4;
++        avail -= w;
++    }
++}
++
++static void cs_audio_open(CSState *s, uint32_t rate)
++{
++    struct audsettings as;
++
++    if (!s->audio_be) {
++        Error *err = NULL;
++        s->audio_be = audio_be_by_name("snd0", NULL);
++        if (!s->audio_be) {
++            s->audio_be = audio_get_default_audio_be(&err);
++        }
++        error_free(err);
++        if (!s->audio_be) {
++            return;
++        }
++    }
++    if (s->voice && s->voice_rate == rate) {
++        return;
++    }
++    as.freq = rate;
++    as.nchannels = 2;
++    as.fmt = AUDIO_FORMAT_S16;
++    as.big_endian = HOST_BIG_ENDIAN;
++    s->voice = audio_be_open_out(s->audio_be, s->voice, "cs4231", s,
++                                 cs_audio_cb, &as);
++    s->voice_rate = rate;
++    s->ring_r = s->ring_w = 0;
++    DPRINTF(s, "audio voice %u Hz -> %p", rate, (void *)s->voice);
++    if (s->voice) {
++        audio_be_set_active_out(s->audio_be, s->voice, true);
++    }
++}
++
++/*
++ * Move the next buffer into the current one and raise PI: the next slot is
++ * free again (PD). With nothing queued the pipe empties (PM, PMI).
++ */
++static bool apc_load(CSState *s, APCChan *c, bool play)
++{
++    if (c->next_valid) {
++        c->va = c->nva;
++        c->cnt = c->ncnt;
++        c->cur_valid = c->cnt != 0;
++        c->next_valid = false;
++        c->nva_w = c->ncnt_w = false;
++        if (play) {
++            s->regs[R_CSR] |= APC_PD | APC_PI;
++            s->regs[R_CSR] &= ~APC_PM;
++        } else {
++            s->regs[R_CSR] |= APC_CD | APC_CI;
++            s->regs[R_CSR] &= ~APC_CM;
++        }
++        DPRINTF(s, "%s load va %08x cnt %u", play ? "play" : "capt",
++                c->va, c->cnt);
++        return c->cur_valid;
++    }
++    c->cur_valid = false;
++    if (play) {
++        if (!(s->regs[R_CSR] & APC_PM)) {
++            s->regs[R_CSR] |= APC_PM | APC_PMI;
++            DPRINTF(s, "play pipe empty");
++        }
++    } else if (!(s->regs[R_CSR] & APC_CM)) {
++        s->regs[R_CSR] |= APC_CM | APC_CMI;
++    }
++    return false;
++}
++
++static void cs_push(CSState *s, int16_t l, int16_t r)
++{
++    if (s->ring_w - s->ring_r >= RING_FRAMES) {
++        return;                 /* host not draining: drop */
++    }
++    s->ring[(s->ring_w % RING_FRAMES) * 2] = l;
++    s->ring[(s->ring_w % RING_FRAMES) * 2 + 1] = r;
++    s->ring_w++;
++}
++
++static bool cs_play_active(CSState *s)
++{
++    return (s->regs[R_CSR] & APC_PDMA_GO) &&
++           !(s->regs[R_CSR] & APC_PPAUSE);
++}
++
++static bool cs_capt_active(CSState *s)
++{
++    return (s->regs[R_CSR] & APC_CDMA_GO) &&
++           !(s->regs[R_CSR] & APC_CPAUSE);
++}
++
++static void cs_play_frames(CSState *s, uint32_t frames)
++{
++    uint8_t fmt = s->dregs[8];
++    int fb = cs_frame_bytes(fmt);
++    bool stereo = fmt & 0x10;
++    bool pen = s->dregs[9] & 0x01;
++    int32_t gl = cs_gain(s->dregs[6]), gr = cs_gain(s->dregs[7]);
++    uint8_t buf[512];
++
++    while (frames) {
++        uint32_t n, i;
+ 
++        if (!s->play.cur_valid && !apc_load(s, &s->play, true)) {
++            break;
++        }
++        n = MIN(frames, s->play.cnt / fb);
++        n = MIN(n, sizeof(buf) / fb);
++        if (n == 0) {
++            s->play.cur_valid = false;  /* odd tail: drop it */
++            continue;
++        }
++        dma_memory_read(s->as, s->play.va, buf, n * fb,
++                        MEMTXATTRS_UNSPECIFIED);
++        for (i = 0; i < n; i++) {
++            const uint8_t *p = buf + i * fb;
++            int16_t l = 0, r = 0;
++
++            if (pen) {
++                l = cs_sample(fmt, p);
++                r = stereo ? cs_sample(fmt, p + fb / 2) : l;
++            }
++            cs_push(s, (int16_t)((l * gl) >> 15), (int16_t)((r * gr) >> 15));
++        }
++        s->play.va += n * fb;
++        s->play.cnt -= n * fb;
++        frames -= n;
++        if (s->play.cnt < (uint32_t)fb) {
++            s->play.cur_valid = false;
++            apc_load(s, &s->play, true);
++        }
++    }
++}
++
++/* Capture: no host input; deliver silence at the codec rate. */
++static void cs_capt_frames(CSState *s, uint32_t frames)
++{
++    uint8_t fmt = s->dregs[28];
++    int fb = cs_frame_bytes(fmt);
++    int f = (fmt >> 5) & 7;
++    uint8_t fill = f == 0 ? 0x80 : f == 1 ? 0xff : f == 3 ? 0xd5 : 0x00;
++    uint8_t buf[512];
++
++    memset(buf, fill, sizeof(buf));
++    while (frames) {
++        uint32_t n;
++
++        if (!s->capt.cur_valid && !apc_load(s, &s->capt, false)) {
++            break;
++        }
++        n = MIN(frames, s->capt.cnt / fb);
++        n = MIN(n, sizeof(buf) / fb);
++        if (n == 0) {
++            s->capt.cur_valid = false;
++            continue;
++        }
++        dma_memory_write(s->as, s->capt.va, buf, n * fb,
++                         MEMTXATTRS_UNSPECIFIED);
++        s->capt.va += n * fb;
++        s->capt.cnt -= n * fb;
++        frames -= n;
++        if (s->capt.cnt < (uint32_t)fb) {
++            s->capt.cur_valid = false;
++            apc_load(s, &s->capt, false);
++        }
++    }
++}
++
++static void cs_kick(CSState *s)
++{
++    bool play = cs_play_active(s), capt = cs_capt_active(s);
++
++    if (play) {
++        cs_audio_open(s, cs_rate(s->dregs[8]));
++        if (!s->play.cur_valid) {
++            apc_load(s, &s->play, true);
++        }
++    }
++    if (capt && !s->capt.cur_valid) {
++        apc_load(s, &s->capt, false);
++    }
++    if ((play || capt) && !timer_pending(s->timer)) {
++        s->last_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++        s->frac = 0;
++        timer_mod(s->timer, s->last_ns + TICK_NS);
++    }
++    cs_update_irq(s);
++}
++
++static void cs_tick(void *opaque)
++{
++    CSState *s = opaque;
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    bool play = cs_play_active(s), capt = cs_capt_active(s);
++    uint32_t rate = cs_rate(play ? s->dregs[8] : s->dregs[28]);
++    uint64_t acc = s->frac + (uint64_t)(now - s->last_ns) * rate;
++    uint32_t frames = acc / NANOSECONDS_PER_SECOND;
++
++    s->frac = acc % NANOSECONDS_PER_SECOND;
++    s->last_ns = now;
++    if (frames > rate / 4) {
++        frames = rate / 4;      /* after a long stall, don't flood */
++    }
++    if (play) {
++        cs_play_frames(s, frames);
++    }
++    if (capt) {
++        cs_capt_frames(s, frames);
++    }
++    cs_update_irq(s);
++    if (cs_play_active(s) || cs_capt_active(s)) {
++        timer_mod(s->timer, now + TICK_NS);
++    }
++}
++
++static void apc_reset(CSState *s)
++{
++    memset(&s->play, 0, sizeof(s->play));
++    memset(&s->capt, 0, sizeof(s->capt));
++    memset(&s->regs[R_CSR], 0, (CS_REGS - R_CSR) * 4);
++    s->regs[R_CSR] = APC_PM | APC_PD | APC_CM | APC_CD;
++    if (s->timer) {
++        timer_del(s->timer);
++    }
++}
++
+ static void cs_reset(DeviceState *d)
+ {
+     CSState *s = CS4231(d);
+@@ -63,83 +489,188 @@
+     memset(s->dregs, 0, CS_DREGS);
+     s->dregs[12] = CS_CDC_VER;
+     s->dregs[25] = CS_VER;
++    s->dregs[6] = s->dregs[7] = 0x80;
++    apc_reset(s);
++    qemu_set_irq(s->irq, 0);
+ }
+ 
+-static uint64_t cs_mem_read(void *opaque, hwaddr addr,
+-                            unsigned size)
++static uint64_t cs_mem_read(void *opaque, hwaddr addr, unsigned size)
+ {
+     CSState *s = opaque;
+-    uint32_t saddr, ret;
++    uint32_t saddr = (addr >> 2) & (CS_REGS - 1), ret;
+ 
+-    saddr = addr >> 2;
+     switch (saddr) {
+-    case 1:
+-        switch (CS_RAP(s)) {
+-        case 3: // Write only
+-            ret = 0;
+-            break;
+-        default:
+-            ret = s->dregs[CS_RAP(s)];
+-            break;
+-        }
++    case R_IAR:
++        ret = s->regs[R_IAR] & 0x7f;    /* INIT never set */
++        break;
++    case R_IDR:
++        ret = CS_RAP(s) == 11 ? 0 : s->dregs[CS_RAP(s)];
+         trace_cs4231_mem_readl_dreg(CS_RAP(s), ret);
++        return ret;
++    case R_PVA:
++        ret = s->play.va;
+         break;
++    case R_PC:
++        ret = s->play.cnt;
++        break;
++    case R_PNVA:
++        ret = s->play.nva;
++        break;
++    case R_PNC:
++        ret = s->play.ncnt;
++        break;
++    case R_CVA:
++        ret = s->capt.va;
++        break;
++    case R_CC:
++        ret = s->capt.cnt;
++        break;
++    case R_CNVA:
++        ret = s->capt.nva;
++        break;
++    case R_CNC:
++        ret = s->capt.ncnt;
++        break;
+     default:
+         ret = s->regs[saddr];
+-        trace_cs4231_mem_readl_reg(saddr, ret);
+         break;
+     }
++    trace_cs4231_mem_readl_reg(saddr, ret);
+     return ret;
+ }
+ 
+-static void cs_mem_write(void *opaque, hwaddr addr,
+-                         uint64_t val, unsigned size)
++static void apc_next_write(CSState *s, APCChan *c, bool play, bool is_cnt,
++                           uint32_t val)
+ {
++    if (is_cnt) {
++        c->ncnt = val;
++        c->ncnt_w = true;
++    } else {
++        c->nva = val;
++        c->nva_w = true;
++    }
++    if (c->nva_w && c->ncnt_w) {
++        c->next_valid = true;
++        s->regs[R_CSR] &= ~(play ? APC_PD : APC_CD);
++        DPRINTF(s, "%s next va %08x cnt %u", play ? "play" : "capt",
++                c->nva, c->ncnt);
++        cs_kick(s);
++    }
++}
++
++static void cs_mem_write(void *opaque, hwaddr addr, uint64_t val,
++                         unsigned size)
++{
+     CSState *s = opaque;
+-    uint32_t saddr;
++    uint32_t saddr = (addr >> 2) & (CS_REGS - 1);
+ 
+-    saddr = addr >> 2;
+     trace_cs4231_mem_writel_reg(saddr, s->regs[saddr], val);
+     switch (saddr) {
+-    case 1:
++    case R_IAR:
++        s->regs[R_IAR] = val & 0x7f;
++        break;
++    case R_IDR:
+         trace_cs4231_mem_writel_dreg(CS_RAP(s), s->dregs[CS_RAP(s)], val);
+-        switch(CS_RAP(s)) {
++        switch (CS_RAP(s)) {
+         case 11:
+-        case 25: // Read only
++        case 25: /* read only */
+             break;
+         case 12:
+-            val &= 0x40;
+-            val |= CS_CDC_VER; // Codec version
+-            s->dregs[CS_RAP(s)] = val;
++            s->dregs[12] = (val & 0x40) | (CS_CDC_VER & ~0x40);
+             break;
++        case 24:
++            s->dregs[24] &= val;    /* status bits clear when written 0 */
++            break;
+         default:
+             s->dregs[CS_RAP(s)] = val;
+             break;
+         }
++        if (CS_RAP(s) == 6 || CS_RAP(s) == 7 || CS_RAP(s) == 10 ||
++            CS_RAP(s) == 26 || CS_RAP(s) == 18 || CS_RAP(s) == 19) {
++            DPRINTF(s, "I%u = %02x", CS_RAP(s), (unsigned)val & 0xff);
++        }
++        if (CS_RAP(s) == 8 || CS_RAP(s) == 9) {
++            DPRINTF(s, "I%u = %02x", CS_RAP(s), (unsigned)val & 0xff);
++            cs_kick(s);
++        }
+         break;
+-    case 2: // Read only
++    case R_STAT:
++        s->regs[R_STAT] = 0;
++        s->dregs[24] &= ~0x70;
+         break;
+-    case 4:
+-        if (val & 1) {
+-            cs_reset(DEVICE(s));
++    case R_CSR:
++        DPRINTF(s, "CSR %08x <- %08x", s->regs[R_CSR], (uint32_t)val);
++        if (val & APC_RESET) {
++            apc_reset(s);
++            cs_update_irq(s);
++            break;
+         }
+-        val &= 0x7f;
+-        s->regs[saddr] = val;
++        s->regs[R_CSR] &= ~(val & APC_INTR_W1C);
++        s->regs[R_CSR] = (s->regs[R_CSR] & (APC_INTR_W1C | APC_STATE_RO)) |
++                         (val & ~(APC_INTR_W1C | APC_STATE_RO | APC_RESET));
++        if (s->regs[R_CSR] & APC_PPAUSE) {
++            /* pausing drops what is queued; the pipe reads as empty */
++            s->play.cur_valid = s->play.next_valid = false;
++            s->play.nva_w = s->play.ncnt_w = false;
++            s->regs[R_CSR] |= APC_PM | APC_PD;
++        }
++        if (s->regs[R_CSR] & APC_CPAUSE) {
++            s->capt.cur_valid = s->capt.next_valid = false;
++            s->capt.nva_w = s->capt.ncnt_w = false;
++            s->regs[R_CSR] |= APC_CM | APC_CD;
++        }
++        cs_kick(s);
+         break;
++    case R_PNVA:
++        apc_next_write(s, &s->play, true, false, val);
++        break;
++    case R_PNC:
++        apc_next_write(s, &s->play, true, true, val);
++        break;
++    case R_CNVA:
++        apc_next_write(s, &s->capt, false, false, val);
++        break;
++    case R_CNC:
++        apc_next_write(s, &s->capt, false, true, val);
++        break;
++    case R_PVA:
++        s->play.va = val;
++        break;
++    case R_PC:
++        s->play.cnt = val;
++        break;
++    case R_CVA:
++        s->capt.va = val;
++        break;
++    case R_CC:
++        s->capt.cnt = val;
++        break;
+     default:
+         s->regs[saddr] = val;
+         break;
+     }
+ }
+ 
++/*
++ * impl size 1-4 with the register value returned as-is, so a byte access on
++ * any lane of a codec register slot reaches the codec register.
++ */
+ static const MemoryRegionOps cs_mem_ops = {
+     .read = cs_mem_read,
+     .write = cs_mem_write,
+     .endianness = DEVICE_BIG_ENDIAN,
++    .valid = {
++        .min_access_size = 1,
++        .max_access_size = 4,
++    },
++    .impl = {
++        .min_access_size = 1,
++        .max_access_size = 4,
++    },
+ };
+ 
+ static const VMStateDescription vmstate_cs4231 = {
+-    .name ="cs4231",
++    .name = "cs4231",
+     .version_id = 1,
+     .minimum_version_id = 1,
+     .fields = (const VMStateField[]) {
+@@ -154,16 +685,27 @@
+     CSState *s = CS4231(obj);
+     SysBusDevice *dev = SYS_BUS_DEVICE(obj);
+ 
+-    memory_region_init_io(&s->iomem, obj, &cs_mem_ops, s, "cs4321",
++    memory_region_init_io(&s->iomem, obj, &cs_mem_ops, s, "cs4231",
+                           CS_SIZE);
+     sysbus_init_mmio(dev, &s->iomem);
+     sysbus_init_irq(dev, &s->irq);
+ }
+ 
++static void cs4231_realize(DeviceState *dev, Error **errp)
++{
++    CSState *s = CS4231(dev);
++    Object *iommu = object_resolve_path_type("", TYPE_SUN4M_IOMMU, NULL);
++
++    s->as = iommu ? &SUN4M_IOMMU(iommu)->iommu_as : &address_space_memory;
++    s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, cs_tick, s);
++    s->debug = getenv("CS4231_DEBUG") != NULL;
++}
++
+ static void cs4231_class_init(ObjectClass *klass, const void *data)
+ {
+     DeviceClass *dc = DEVICE_CLASS(klass);
+ 
++    dc->realize = cs4231_realize;
+     device_class_set_legacy_reset(dc, cs_reset);
+     dc->vmsd = &vmstate_cs4231;
+ }
+--- a/hw/sparc/sun4m.c
++++ b/hw/sparc/sun4m.c
+@@ -1241,8 +1241,13 @@
+                      slavio_irq[30], fdc_tc);
+ 
+     if (hwdef->cs_base) {
++        /*
++         * SBus level 5 (PIL 9), as the SS-4/SS-5 OBP's "intr" 0x39 says.
++         * The TCX's FCode claims level 5 too; tcx.c moves it to level 7 so
++         * NEXTSTEP gives level 5 to the sound driver.
++         */
+         sysbus_create_simple("sun-CS4231", hwdef->cs_base,
+-                             slavio_irq[5]);
++                             slavio_irq[11]);
+     }
+ 
+     /* NS33: the stub DBRI makes OBP build a nameless SBus slot-e node */

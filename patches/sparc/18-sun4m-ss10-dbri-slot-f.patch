@@ -1,0 +1,73 @@
+Subject: [PATCH] sun4m: SS-10 DBRI where its OBP looks for it
+
+The SS-10's OpenBoot 2.25 reads the DBRI's FCode at SBus slot f offset 0
+and its registers at f,8010000, not at the SS-20's e,0 / e,10000. With the
+DBRI where patch 14 put it, the ROM built no SUNW,DBRIe node, so NEXTSTEP
+had no sound. Move the SS-10's dbri_base to 0xef8000000, add a
+dbri_prom_at_0 board field for the FCode position, and let dbri_prom_init()
+patch the FCode's reg offset to follow dbri_base (the SS-20 keeps 10000).
+
+--- a/hw/sparc/sun4m.c
++++ b/hw/sparc/sun4m.c
+@@ -98,6 +98,7 @@
+     hwaddr tcx_base, cs_base, apc_base, aux1_base, aux2_base;
+     hwaddr bpp_base, dbri_base, sx_base;
+     uint32_t tcx_vram_size;   /* 0: 1 MB */
++    bool dbri_prom_at_0;      /* DBRI FCode at dbri_base, not dbri_base + 0x1000 */
+     struct {
+         hwaddr reg_base, vram_base;
+     } vsimm[MAX_VSIMMS];
+@@ -864,17 +865,18 @@
+  *   b(") "SUNW,DBRIe" device-name
+  *   10000 my-space 100 reg  end0
+  */
+-static void dbri_prom_init(hwaddr base, int level)
++static void dbri_prom_init(hwaddr base, int level, uint32_t reg_off)
+ {
+     static const uint8_t pil[] = { 2, 3, 5, 7, 9, 11, 13 };
+     uint8_t body[] = {
+         0x12, 10, 'S', 'U', 'N', 'W', ',', 'D', 'B', 'R', 'I', 'e',
+         0x02, 0x01,                                 /* device-name */
+         /*
+-         * The registers are at offset 10000 of the slot, whatever address
++         * The registers are at a fixed slot offset (patched in below:
++         * 10000 on the SS-20, 8010000 on the SS-10), whatever address
+          * the firmware probed the PROM at (Sun OBP: 0, OpenBIOS: 1000).
+          */
+-        0x10, 0x00, 0x01, 0x00, 0x00,               /* b(lit) 10000 */
++        0x10, 0x00, 0x01, 0x00, 0x00,               /* b(lit) reg offset */
+         0x01, 0x03,                                 /* my-space */
+         0x10, 0x00, 0x00, 0x01, 0x00,               /* b(lit) 100 */
+         0x01, 0x16,                                 /* reg */
+@@ -897,6 +899,11 @@
+ 
+     /* patch the two literals: intr's first cell and the interrupts value */
+     assert(body[32] == 0x30 && body[56] == 0x00 && body[57] == 0x01);
++    assert(body[14] == 0x10 && body[16] == 0x01);
++    body[15] = reg_off >> 24;
++    body[16] = reg_off >> 16;
++    body[17] = reg_off >> 8;
++    body[18] = reg_off;
+     body[32] = 0x30 + pil[level - 1];
+     body[56] = level;
+ 
+@@ -1260,7 +1267,8 @@
+          */
+         int level = dbri_sbus_level();
+ 
+-        dbri_prom_init(hwdef->dbri_base + 0x1000, level);
++        dbri_prom_init(hwdef->dbri_base + (hwdef->dbri_prom_at_0 ? 0 : 0x1000),
++                       level, (hwdef->dbri_base + 0x10000) & 0x0fffffff);
+         /* reg space; SBus level n is interrupt bit 6 + n */
+         sysbus_create_simple("sun4m-dbri", hwdef->dbri_base + 0x10000,
+                              slavio_irq[6 + level]);
+@@ -1402,7 +1410,8 @@
+         .esp_base     = 0xef0800000ULL,
+         .le_base      = 0xef0c00000ULL,
+         .bpp_base     = 0xef4800000ULL,   /* on-board, as on the SS-20 */
+-        .dbri_base    = 0xee0000000ULL,   /* on-board DBRI (SpeakerBox audio) */
++        .dbri_base    = 0xef8000000ULL,   /* on-board DBRI: OBP probes f,8010000 */
++        .dbri_prom_at_0 = true,           /* OBP reads the FCode at f,8000000 */
+         /* VSIMM slots: the shared SS-10/SS-20 OBP probes them as memory banks 4-7 */
+         .vsimm        = {
+             {

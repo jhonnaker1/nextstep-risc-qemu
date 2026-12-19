@@ -7,9 +7,9 @@ boot to the desktop on two emulated machines:
 - **Sun SPARCstation 20** (`qemu-system-sparc -M SS-20`)
 
 The SS-20's NEXTSTEP and OPENSTEP 4.2 disks also boot to the login panel on
-QEMU's **SPARCstation 5** (`-M SS-5`, no sound). The NEXTSTEP disk boots to
-the desktop on QEMU's **SPARCstation 10** (`-M SS-10`) and **SPARCstation 4**
-(`-M SS-4`).
+QEMU's **SPARCstation 5** (`-M SS-5`). The NEXTSTEP disk boots to the desktop
+on QEMU's **SPARCstation 10** (`-M SS-10`) and **SPARCstation 4** (`-M SS-4`).
+NEXTSTEP sound and networking work on all four Sun machines.
 
 This is a personal fork, published as a patch set. It is **not** an upstream
 QEMU submission. See [About these patches](#about-these-patches).
@@ -32,7 +32,7 @@ QEMU submission. See [About these patches](#about-these-patches).
 - **HP 715 sound:** recording is not emulated.
 - **HP 715 gdb:** single-stepping works, but `next` off the end of `main` (back into crt0) never returns; interrupt it with Ctrl-C.
 - **Dates after 1999:** stock NEXTSTEP 3.3 can't set or keep a year past 1999 (Preferences falls back to 1995, and the kernel warns about a "preposterous time" in the clock). This is a NEXTSTEP bug, not a QEMU one. NeXT's RISC User Patch 3 fixes it; both machines run with it installed, and the date survives reboots. On the HP 715, User Patch 3 also needs `hppa/09-hppa-fpu-ccr-trap.patch`.
-- **SS-20 sound:** recording is not emulated (the DBRI emulation has no input path).
+- **SPARC sound:** recording is not emulated (the DBRI and CS4231 emulations have no input path; CS4231 capture returns silence).
 
 ## Patches
 
@@ -78,10 +78,14 @@ the order below.
 | `09-sparc-nextstep-idle.patch` | NEXTSTEP's idle loop polls the run queues without ever halting the CPU. QEMU recognizes the loop's instructions and halts until the next interrupt (one full pass after each wake-up), so an idle desktop uses about 4% of a host core instead of 100% |
 | `10-dbri-sbus-level-4.patch` | The DBRI interrupts at SBus level 4 (PIL 7) instead of 6 (PIL 11). NEXTSTEP's `IOSendInterrupt()` silently drops the message when called above IPL 10, so at PIL 11 the audio thread never heard that a buffer had finished: it timed out and played the sound again for about 6 s. Real hardware uses level 5, which clashed with the TCX here; `QEMU_DBRI_SBUS_LEVEL` picks another level |
 | `11-pcnet-loopback-length.patch` | LANCE loopback frames come back at the length sent. QEMU padded them to the 60-byte Ethernet minimum, so the OBP `test net` self-test failed with "expected 36, observed 64"; all four loopback tests now pass. Normal traffic is unchanged |
-| `12-dbri-fcode-fixed-reg.patch` | The DBRI FCode gives its registers as slot offset 0x10000 instead of the probe address + 0x10000, so the node is the same whichever address the firmware probed the PROM at (Sun OBP: 0, OpenBIOS: 0x1000) |
+| `12-dbri-fcode-fixed-reg.patch` | The DBRI FCode gives its registers as slot offset 0x10000 instead of the probe address + 0x10000, so the node is the same whichever address the firmware probed the PROM at (Sun OBP: 0, OpenBIOS: 0x1000). Patch 18 makes that offset follow the board's DBRI address (still 0x10000 on the SS-20) |
 | `13-microsparc-ii-pte-mask.patch` | ostrich's 0025, unchanged: the microSPARC II (SS-5 CPU) ignores PTE bits 31:27, as its manual specifies. NEXTSTEP's boot loader sets them when it maps the TCX; without this the SS-5 stops with "Data Access Error" when the `boot:` countdown ends. Other CPU models are unchanged |
-| `14-sun4m-ss10-onboard-devices.patch` | SS-10 board: the same VSIMM register addresses, parallel port and DBRI as the SS-20. The shared OpenBoot 2.25 code probes the VSIMM addresses as memory banks 4-7, so without them POST stops at "Probing Memory Bank #4 Data Access Error"; without the parallel port and DBRI the NEXTSTEP kernel panics in `sbus_attach` ("Data access exception"). Sound on the SS-10 is untested |
+| `14-sun4m-ss10-onboard-devices.patch` | SS-10 board: the same VSIMM register addresses, parallel port and DBRI as the SS-20. The shared OpenBoot 2.25 code probes the VSIMM addresses as memory banks 4-7, so without them POST stops at "Probing Memory Bank #4 Data Access Error"; without the parallel port and DBRI the NEXTSTEP kernel panics in `sbus_attach` ("Data access exception"). Patch 18 moves the SS-10's DBRI to where its ROM looks for it |
 | `15-sun4m-ss4-afx-tcx-vram.patch` | SS-4 board: the SS-5's AFX register and IOMMU padding, and 2 MB of TCX memory (other machines keep 1 MB). OpenBoot 2.20 probes the AFX and writes 1 MB into the TCX's 8-bit plane; without them it prints "Data Access Error" and stops at `ok` |
+| `16-cs4231-apc-audio.patch` | SS-4 and SS-5 sound: a CS4231 codec and APC DMA model replace QEMU's register stub (8-bit, µ-law, A-law and 16-bit, mono or stereo, at the codec's rate; output volume and mute; output to `-audiodev` id `snd0`). The interrupt moves to SBus level 5 (PIL 9), the level the ROMs put in the node's `intr`; NEXTSTEP dispatches by that value |
+| `17-tcx-fcode-sbus-level-7.patch` | QEMU's TCX FCode also claimed SBus level 5. NEXTSTEP keeps one handler per level, so the TCX driver got the sound chip's interrupt, couldn't clear it, and the SS-5 froze on the first beep. The FCode is patched to level 7 as it loads (QEMU's TCX raises no interrupts) |
+| `18-sun4m-ss10-dbri-slot-f.patch` | SS-10 sound: its OpenBoot 2.25 reads the DBRI's FCode at SBus slot f offset 0 and its registers at f,8010000, not the SS-20's e,0 and e,10000, so with the DBRI at the SS-20's place it built no sound node. The SS-10's DBRI moves there; the SS-20 is unchanged |
+| `19-sun4m-ss4-afx-cs4231.patch` | SS-4 sound: OpenBoot 2.20 creates its `SUNW,CS4231` node only if the first byte at the AFX address is non-zero, so the SS-4's AFX now reads 0xff there (the SS-5's stays 0). The SS-4 also needs the NVRAM change below |
 
 ### OpenBIOS for the SS-20 (`patches/openbios/`)
 
@@ -211,18 +215,37 @@ Tips:
   later starts boot the disk directly (`setenv auto-boot? false` to stop at
   `ok` and type `boot disk`). For verbose startup, type `-v` and Return at the
   boot loader's `boot:` prompt within its 10-second countdown; `boot disk -v`
-  at `ok` does not pass it on. The SS-5's CS4231 sound chip is only a stub
-  in QEMU, so there is no sound; networking is untested. The SS-20's
+  at `ok` does not pass it on. Sound (patches 16 and 17) and networking
+  work. The SS-20's
   OPENSTEP 4.2 disk also boots to the login panel the same way. It needs no
   `-icount`: with it, startup sat for a long time at "Resetting SCSI Bus".
 - **SS-10:** needs patch 14 and its own `NVRAM=` file (the SS-20's gives
   "Data Access Error" at once). A fresh NVRAM net-boots, as on the SS-5: press
   Stop-A and set `diag-switch?` false and `boot-device` disk. This ROM's
-  reset command is `reset`, not `reset-all`. Tested with 512 MB.
-- **SS-4:** needs patch 15. Set up its NVRAM as for the SS-5; an SS-5 NVRAM
-  file also works as-is (same machine ID). POST still prints "Invalid sbus
-  slot number 5", which does no harm. Tested with 128 MB. Networking works;
-  there is no sound, since the CS4231 is only a stub, as on the SS-5.
+  reset command is `reset`, not `reset-all`. Tested with 512 MB. Sound
+  (patch 18) and networking work.
+- **SS-4:** needs patch 15 (and 16, 17 and 19 for sound). Set up its NVRAM
+  as for the SS-5; an SS-5 NVRAM file also works (same machine ID), but
+  then POST prints "Invalid sbus slot number 5": at `ok`, type
+  `set-default sbus-probe-list` to get the SS-4's own list (40123). Tested
+  with 128 MB. Networking and sound work. For sound, the NVRAM also needs a
+  startup script. The SS-4's TCX is on the board, so its ROM builds the TCX
+  node itself (patch 17 can't reach it) with the sound chip's interrupt
+  level, and the first beep freezes the machine. At `ok`, type `nvedit` and
+  enter these lines, then Ctrl-C, `nvstore` and
+  `setenv use-nvramrc? true`:
+
+  ```
+  probe-all install-console banner
+  " /iommu/sbus/SUNW,tcx" find-device
+  h# 3d xdrint 0 xdrint xdr+ " intr" attribute
+  7 xdrint " interrupts" attribute
+  device-end
+  ```
+
+  After `reset`, `cd /iommu/sbus/SUNW,tcx` and `.attributes` should show
+  `intr 0000003d` and `interrupts 00000007`. (`setenv nvramrc …` on one line
+  gets cut short over the serial console; use `nvedit`.)
 - **SS-20 helpers:** `boot-ss20.sh` exposes the serial console and the QEMU
   monitor as plain files through `conbridge.py`: append to `cmd.txt` or
   `mon.txt`, and read `console.log` or `monitor.log`.
@@ -254,7 +277,9 @@ Tips:
   `/etc/hostconfig`.
 - **Root disk:** `/etc/fstab` with root on `/dev/sd1a`, the hard disk at SCSI
   target 3 (SS-20) or 0 (715), since the CD is `sd0`.
-- **SS-20 sound:** add "Sun Audio" in Configure.app.
+- **Sun sound:** add "Sun Audio" in Configure.app. The one driver covers the
+  DBRI (SS-10, SS-20) and the CS4231 (SS-4, SS-5), so the SS-20 disk has
+  sound on all four machines.
 
 ### Debug logging
 
@@ -262,7 +287,8 @@ Set these environment variables when starting QEMU:
 
 - `I596_DEBUG=1`: i82596 Ethernet
 - `HARMONY_DEBUG=1`: HP 715 audio
-- `DBRI_DEBUG=1`: SS-20 audio
+- `DBRI_DEBUG=1`: SS-10 and SS-20 audio
+- `CS4231_DEBUG=1`: SS-4 and SS-5 audio
 
 ## Credits
 
