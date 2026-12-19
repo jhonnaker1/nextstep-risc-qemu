@@ -6,8 +6,8 @@ boot to the desktop on two emulated machines:
 - **HP 9000/715** (PA-RISC, `qemu-system-hppa -M 715`)
 - **Sun SPARCstation 20** (`qemu-system-sparc -M SS-20`)
 
-The SS-20's NEXTSTEP disk also boots to the login panel on QEMU's
-**SPARCstation 5** (`-M SS-5`, no sound).
+The SS-20's NEXTSTEP and OPENSTEP 4.2 disks also boot to the login panel on
+QEMU's **SPARCstation 5** (`-M SS-5`, no sound).
 
 This is a personal fork, published as a patch set. It is **not** an upstream
 QEMU submission. See [About these patches](#about-these-patches).
@@ -200,7 +200,9 @@ Tips:
   `ok` and type `boot disk`). For verbose startup, type `-v` and Return at the
   boot loader's `boot:` prompt within its 10-second countdown; `boot disk -v`
   at `ok` does not pass it on. The SS-5's CS4231 sound chip is only a stub
-  in QEMU, so there is no sound; networking and OPENSTEP are untested.
+  in QEMU, so there is no sound; networking is untested. The SS-20's
+  OPENSTEP 4.2 disk also boots to the login panel the same way. It needs no
+  `-icount`: with it, startup sat for a long time at "Resetting SCSI Bus".
 - **SS-20 helpers:** `boot-ss20.sh` exposes the serial console and the QEMU
   monitor as plain files through `conbridge.py`: append to `cmd.txt` or
   `mon.txt`, and read `console.log` or `monitor.log`.
