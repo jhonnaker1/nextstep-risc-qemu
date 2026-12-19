@@ -28,7 +28,8 @@ fi
 export QEMU_ESP_IRQ_DELAY_US=${QEMU_ESP_IRQ_DELAY_US:-200}   # see sun4m/esp patches
 QEMU=${QEMU:-qemu-system-sparc}
 DISK=${DISK:-ns33-sparc.img}
-[[ -f $DISK ]] || qemu-img create -f raw "$DISK" 2G
+# DISK may carry drive options ("disk.img,snapshot=on"): test and create only the file part
+[[ -f ${DISK%%,*} ]] || qemu-img create -f raw "${DISK%%,*}" 2G
 # Sun's ROM keeps its settings in a persistent NVRAM file (grown by QEMU). OpenBIOS gets
 # none: its settings come from -prom-env on each start, which a saved NVRAM would override.
 NVARGS=()
