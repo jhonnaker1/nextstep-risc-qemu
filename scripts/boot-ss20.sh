@@ -12,12 +12,15 @@ cd "${0:A:h}"
 #              DISKUNIT=SCSI target of the disk (default 3, where NEXTSTEP expects
 #              it; Solaris disks installed at target 0 need 0, and with OpenBIOS
 #              OPENBIOS_BOOT=/iommu/sbus/espdma/esp/sd@0,0).
+#              MACH=QEMU machine (default SS-20). MACH=SS-5 runs the same disk on a
+#              SPARCstation 5: ROM=its OBP 2.15 image, MEM=256 or less, and an NVRAM
+#              with diag-switch? false (see the README).
 ISO=${ISO:?set ISO to the NEXTSTEP 3.3 RISC CD image}
 if [[ -n $OPENBIOS ]]; then
   BIOSARGS=(-bios "$OPENBIOS" -prom-env 'auto-boot?=true'
             -prom-env "boot-command=boot ${OPENBIOS_BOOT:-/iommu/sbus/espdma/esp/sd@3,0}")
 else
-  ROM=${ROM:?set ROM to the SS-20 OBP 2.25 PROM image, or OPENBIOS to an OpenBIOS image}
+  ROM=${ROM:?set ROM to the OBP PROM image (SS-20: 2.25), or OPENBIOS to an OpenBIOS image}
   BIOSARGS=(-bios "$ROM")
 fi
 export QEMU_ESP_IRQ_DELAY_US=${QEMU_ESP_IRQ_DELAY_US:-200}   # see sun4m/esp patches
@@ -35,7 +38,7 @@ for f in con.in con.out mon.in mon.out; do [[ -p $f ]] || mkfifo $f; done
 : > console.log; : > cmd.txt; : > monitor.log; : > mon.txt
 python3 -I conbridge.py & BR=$!
 trap "kill $BR 2>/dev/null" EXIT
-"$QEMU" -M SS-20 -m ${MEM:-512} "${BIOSARGS[@]}" -vga ${VGA:-none} -display ${DISP:-none} ${GFX:+-g} ${GFX} \
+"$QEMU" -M ${MACH:-SS-20} -m ${MEM:-512} "${BIOSARGS[@]}" -vga ${VGA:-none} -display ${DISP:-none} ${GFX:+-g} ${GFX} \
   -drive file="$DISK",format=${DISKFMT:-raw},if=scsi,bus=0,unit=${DISKUNIT:-3} \
   -drive file="$ISO",format=raw,if=scsi,bus=0,unit=2,media=cdrom,readonly=on \
   -audiodev coreaudio,id=snd0 \

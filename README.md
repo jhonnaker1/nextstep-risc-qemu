@@ -6,6 +6,9 @@ boot to the desktop on two emulated machines:
 - **HP 9000/715** (PA-RISC, `qemu-system-hppa -M 715`)
 - **Sun SPARCstation 20** (`qemu-system-sparc -M SS-20`)
 
+The SS-20's NEXTSTEP disk also boots to the login panel on QEMU's
+**SPARCstation 5** (`-M SS-5`, no sound).
+
 This is a personal fork, published as a patch set. It is **not** an upstream
 QEMU submission. See [About these patches](#about-these-patches).
 
@@ -58,7 +61,7 @@ the order below.
 | `11-harmony-volume-mute.patch` | HP 715 sound volume: applies the Harmony GAINCTL output attenuation (left bits 6-11, right bits 0-5, 1.5 dB steps) and mutes when the driver turns all outputs off (bits 25-27), so NEXTSTEP's volume, balance and mute work |
 | `12-hppa-recovery-counter.patch` | ostrich's recovery counter (their 0030), merged with patches 08 and 09: CR0 counts down while PSW R is set and raises the recovery-counter trap, which NEXTSTEP uses for `PT_STEP`. gdb's `stepi`, `next`, `step` and stepping over calls now work; before, the first step ran the program to its end. Known issue: `next` off the end of `main` into crt0 never returns (Ctrl-C, then `kill`) |
 
-### SPARCstation 20 (`patches/sparc/`)
+### SPARCstation 20 and 5 (`patches/sparc/`)
 
 | Patch | What it does |
 |---|---|
@@ -74,6 +77,7 @@ the order below.
 | `10-dbri-sbus-level-4.patch` | The DBRI interrupts at SBus level 4 (PIL 7) instead of 6 (PIL 11). NEXTSTEP's `IOSendInterrupt()` silently drops the message when called above IPL 10, so at PIL 11 the audio thread never heard that a buffer had finished: it timed out and played the sound again for about 6 s. Real hardware uses level 5, which clashed with the TCX here; `QEMU_DBRI_SBUS_LEVEL` picks another level |
 | `11-pcnet-loopback-length.patch` | LANCE loopback frames come back at the length sent. QEMU padded them to the 60-byte Ethernet minimum, so the OBP `test net` self-test failed with "expected 36, observed 64"; all four loopback tests now pass. Normal traffic is unchanged |
 | `12-dbri-fcode-fixed-reg.patch` | The DBRI FCode gives its registers as slot offset 0x10000 instead of the probe address + 0x10000, so the node is the same whichever address the firmware probed the PROM at (Sun OBP: 0, OpenBIOS: 0x1000) |
+| `13-microsparc-ii-pte-mask.patch` | ostrich's 0025, unchanged: the microSPARC II (SS-5 CPU) ignores PTE bits 31:27, as its manual specifies. NEXTSTEP's boot loader sets them when it maps the TCX; without this the SS-5 stops with "Data Access Error" when the `boot:` countdown ends. Other CPU models are unchanged |
 
 ### OpenBIOS for the SS-20 (`patches/openbios/`)
 
@@ -119,7 +123,8 @@ You need your own copies of:
 
 - the NEXTSTEP 3.3 RISC CD image,
 - for the SS-20, either a SPARCstation 20 OpenBoot 2.25 PROM image, or the
-  patched OpenBIOS built above.
+  patched OpenBIOS built above,
+- for the SS-5, a SPARCstation 5 OpenBoot PROM image (tested: 2.15).
 
 None of these is included, except as source for OpenBIOS.
 
@@ -130,6 +135,9 @@ QEMU=build/qemu-system-hppa ISO=/path/to/NeXTSTEP-3.3-RISC.iso FW=/path/to/hppa-
 # SS-20
 QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso ROM=/path/to/ss20_v2.25_rom \
   VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh   # or GFX=1152x900x24
+# SS-5, booting the SS-20's NEXTSTEP disk (MEM=256 is the SS-5 maximum)
+QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso ROM=/path/to/ss5.bin MACH=SS-5 \
+  MEM=256 NVRAM=ss5-nvram.bin VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
 # SS-20 with OpenBIOS instead of Sun's PROM
 QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso \
   OPENBIOS=/path/to/openbios-builtin.elf VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
@@ -180,6 +188,17 @@ Tips:
   the image unchanged. At target 3 the kernel loads, then hangs looking for
   its root disk. Solaris 2.5.1 printed a few "processor level 12 onboard
   interrupt not serviced" warnings at login; Solaris kept running.
+- **SS-5:** use its own `NVRAM=` file; the SS-20's is rejected ("Incorrect
+  configuration checksum") and reset to defaults. With the defaults,
+  `diag-switch?` is true and the ROM tries a network boot first. That
+  leaves the LANCE polling memory through the IOMMU, whose level-15 errors
+  then overflow the NEXTSTEP kernel stack (QEMU stops with "Trap 0x29 …
+  while interrupts disabled"). On the first start, press Stop-A once the
+  ROM is past its memory test (QEMU monitor: `sendkey stop-a`), type
+  `setenv diag-switch? false` and `setenv boot-device disk`, and quit;
+  later starts boot the disk directly (`setenv auto-boot? false` to stop at
+  `ok` and type `boot disk -v`). The SS-5's CS4231 sound chip is only a stub
+  in QEMU, so there is no sound; networking and OPENSTEP are untested.
 - **SS-20 helpers:** `boot-ss20.sh` exposes the serial console and the QEMU
   monitor as plain files through `conbridge.py`: append to `cmd.txt` or
   `mon.txt`, and read `console.log` or `monitor.log`.
@@ -229,7 +248,7 @@ which targets OPENSTEP on the SS-5, SS-10 and SS-20: the DBRI `intr`
 encoding and unclaimed-interrupt timeout (commit e7e656e1), persistent NVRAM
 (47fe7611), MODE SENSE page 0 (e571d28a) and sub-millisecond timers
 (c1f13843), and TCX 1152×900 (23d30369). Their branch also has the unpadded LANCE loopback fix (c87a6f5a2e); patch `sparc/11` was written independently and matches it. The TCX overlapping-blit fix is
-ostrich's patch 0024, and the first two OpenBIOS patches are ostrich's
+ostrich's patch 0024, `sparc/13` (microSPARC II PTE bits) is their 0025, and the first two OpenBIOS patches are ostrich's
 0001 and 0002. For NEXTSTEP and OPENSTEP on
 Intel, SPARCstation 5 and HP 715, see also
 [ostrich/openstep-qemu](https://github.com/ostrich/openstep-qemu).
