@@ -20,7 +20,7 @@ QEMU submission. See [About these patches](#about-these-patches).
 |---|---|---|
 | Install from CD | yes | yes |
 | Boot to the desktop | yes | yes |
-| Graphics | Artist, 1024 × 768 × 24 by default (WIDTH/HEIGHT up to 2048 × 1536); 256 colours and greyscale also work (Configure.app: RGB:256/8 or BW:8) | TCX (S24), 1024 × 768 × 24 |
+| Graphics | Artist, 1024 × 768 × 24 by default (WIDTH/HEIGHT up to 2048 × 1536); 256 colours and greyscale also work (Configure.app: RGB:256/8 or BW:8) | TCX (S24), 1024 × 768 × 24 or 1152 × 900 × 24 (`GFX=`) |
 | Keyboard and mouse | PS/2 | Sun Type 5 and Sun mouse |
 | Ethernet | i82596; ping works | Lance; ping works |
 | Sound | Harmony, works | DBRI + CS4215, works |
@@ -310,6 +310,11 @@ Set these environment variables when starting QEMU:
 - `HARMONY_DEBUG=1`: HP 715 audio
 - `DBRI_DEBUG=1`: SS-10 and SS-20 audio
 - `CS4231_DEBUG=1`: SS-4 and SS-5 audio
+
+For testing, `QEMU_SUN4M_NO_DBRI=1` and `QEMU_SUN4M_NO_BPP=1` leave the Sun
+machines' DBRI and parallel port out of the board (patch `sparc/04`).
+Leave them unset for NEXTSTEP: without the two devices its kernel panics on
+the SS-10 (see patch `sparc/14`).
 
 ## Credits
 
