@@ -1,0 +1,61 @@
+SRMMU: a failed supervisor access to a kernel address (0xf0000000 and up) in
+a non-zero context falls back to context 0's supervisor-only (ACC 6/7)
+mapping.  Solaris 2.1/2.2 briefly switch to another process's context, whose
+tables lack kernel entries, to flush it; a real SuperSPARC still has the
+kernel's entries in its context-tagged TLB, but QEMU flushes its TLB on every
+context switch, so the next kernel instruction fetch failed (Trap 0x21 with
+traps disabled).
+
+--- a/target/sparc/mmu_helper.c
++++ b/target/sparc/mmu_helper.c
+@@ -76,6 +76,8 @@
+     return env->def.mmu_pte_mask ? pte & env->def.mmu_pte_mask : pte;
+ }
+ 
++static __thread int sparc_last_acc;
++
+ static int get_physical_address(CPUSPARCState *env, CPUTLBEntryFull *full,
+                                 int *access_index, target_ulong address,
+                                 int rw, int mmu_idx)
+@@ -185,6 +187,7 @@
+ 
+     /* check access */
+     access_perms = (pde & PTE_ACCESS_MASK) >> PTE_ACCESS_SHIFT;
++    sparc_last_acc = access_perms;
+     error_code = access_table[*access_index][access_perms];
+     if (error_code && !((env->mmuregs[0] & MMU_NF) && is_user)) {
+         return error_code;
+@@ -238,6 +241,33 @@
+     address &= TARGET_PAGE_MASK;
+     error_code = get_physical_address(env, &full, &access_index,
+                                       address, access_type, mmu_idx);
++    if (error_code && mmu_idx != MMU_USER_IDX && env->mmuregs[2] != 0 &&
++        address >= 0xf0000000) {
++        /*
++         * A real SRMMU tags TLB entries with the context, and an OS can
++         * switch briefly to a context whose tables lack kernel mappings
++         * (Solaris 2.1/2.2 do so to flush another context) while the
++         * kernel's supervisor-only entries are still in the TLB.  QEMU
++         * flushes its TLB on every context switch, so fall back to the
++         * kernel context for supervisor-only (ACC 6/7) pages.  Only kernel
++         * addresses: a user address that isn't mapped must fault normally
++         * (falling back gave the trap handlers' user-stack accesses a bogus
++         * physical address, and a Data Access Error with traps off).
++         */
++        CPUTLBEntryFull kfull = {};
++        int kidx;
++        uint32_t ctx = env->mmuregs[2];
++
++        env->mmuregs[2] = 0;
++        sparc_last_acc = 0;
++        if (get_physical_address(env, &kfull, &kidx, address, access_type,
++                                 mmu_idx) == 0 && sparc_last_acc >= 6) {
++            full = kfull;
++            access_index = kidx;
++            error_code = 0;
++        }
++        env->mmuregs[2] = ctx;
++    }
+     vaddr = address;
+     if (likely(error_code == 0)) {
+         qemu_log_mask(CPU_LOG_MMU,

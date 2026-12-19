@@ -1,0 +1,19 @@
+SCSI CD: the read retry count in mode page 1 (read/write error recovery) is
+reported as changeable.  Solaris 2.1/2.2's sd driver sets it to 0 with MODE
+SELECT when it opens a CD and fails the open (no root file system) if the
+drive refuses.
+
+--- a/hw/scsi/scsi-disk.c
++++ b/hw/scsi/scsi-disk.c
+@@ -1243,6 +1243,11 @@
+             if (s->qdev.type == TYPE_ROM) {
+                 /* Automatic Write Reallocation Enabled */
+                 p[0] = 0x80;
++                /*
++                 * Read Retry Count.  Solaris 2.1/2.2's sd driver sets it to
++                 * 0 when it opens a CD and fails the open if refused.
++                 */
++                p[1] = 0xff;
+             }
+             break;
+         }

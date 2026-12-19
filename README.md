@@ -6,7 +6,7 @@ boot to the desktop on two emulated machines:
 - **HP 9000/715** (PA-RISC, `qemu-system-hppa -M 715`)
 - **Sun SPARCstation 20** (`qemu-system-sparc -M SS-20`)
 
-The SS-20's NEXTSTEP and OPENSTEP 4.2 disks also boot to the desktop on
+Solaris 2.1 to 7 also run on the SS-20. The SS-20's NEXTSTEP and OPENSTEP 4.2 disks also boot to the desktop on
 QEMU's **SPARCstation 5** (`-M SS-5`), **SPARCstation 10** (`-M SS-10`) and
 **SPARCstation 4** (`-M SS-4`). Sound and networking work under both systems
 on all four Sun machines.
@@ -34,6 +34,7 @@ QEMU submission. See [About these patches](#about-these-patches).
 - **HP 715 gdb:** single-stepping works, but `next` off the end of `main` (back into crt0) never returns; interrupt it with Ctrl-C.
 - **Dates after 1999:** stock NEXTSTEP 3.3 can't set or keep a year past 1999 (Preferences falls back to 1995, and the kernel warns about a "preposterous time" in the clock). This is a NEXTSTEP bug, not a QEMU one. NeXT's RISC User Patch 3 fixes it; both machines run with it installed, and the date survives reboots. On the HP 715, User Patch 3 also needs `hppa/09-hppa-fpu-ccr-trap.patch`.
 - **SS-20 with `-cpu TI-SuperSparc-61`:** NEXTSTEP's boot stops with "Unsupported module type: IMPL=0x0 VERS=0x1". QEMU's 61 differs from its 51 only in the CPU version number (4 instead of 0); use `-cpu TI-SuperSparc-51` instead, since QEMU doesn't emulate clock speed.
+- **Solaris 2.1 install:** one run (of several) stopped with "Data Access Error … while interrupts disabled" just after the IP address was entered; it didn't happen again, and the cause is unknown.
 - **SPARC sound:** recording is not emulated (the DBRI and CS4231 emulations have no input path; CS4231 capture returns silence).
 
 ## Patches
@@ -90,6 +91,9 @@ the order below.
 | `18-sun4m-ss10-dbri-slot-f.patch` | SS-10 sound: its OpenBoot 2.25 reads the DBRI's FCode at SBus slot f offset 0 and its registers at f,8010000, not the SS-20's e,0 and e,10000, so with the DBRI at the SS-20's place it built no sound node. The SS-10's DBRI moves there; the SS-20 is unchanged |
 | `19-sun4m-ss4-afx-cs4231.patch` | SS-4 sound: OpenBoot 2.20 creates its `SUNW,CS4231` node only if the first byte at the AFX address is non-zero, so the SS-4's AFX now reads 0xff there (the SS-5's stays 0). The SS-4 also needs the NVRAM change below |
 | `20-sun4m-ecc-empty-simm-slots.patch` | SS-10 and SS-20 with less than 512 MB: their OpenBoot probes all eight SIMM slots (the first 512 MB), and QEMU made the empty ones trap, so POST stopped with "Data Access Error" and a black screen. Empty slots now read as zero, as on machines without ECC. Tested: SS-20 with 256 MB |
+| `21-ledma-dvma-base-reset.patch` | Solaris 2.1/2.2: the Ethernet DMA's base-address register, which supplies the top byte of the LANCE's 24-bit addresses, resets to the DVMA base (0xff000000) instead of 0. These releases never set it, so their LANCE rings went to unmapped IOMMU addresses: the `le` driver hung after "Configuring the /dev directory", or IOMMU errors crashed the kernel. NEXTSTEP is unaffected (its 16 MB DVMA window ignores the top byte) |
+| `22-srmmu-kernel-context-fallback.patch` | Solaris 2.1/2.2: a kernel-mode access to a kernel address (0xf0000000 and up) that fails in another process's context uses the kernel context's supervisor-only mapping. These kernels switch briefly to a context with no kernel mappings to flush it; a real SuperSPARC keeps the kernel's entries in its TLB, but QEMU flushes its TLB on every context switch, so the boot stopped with "Trap 0x21 … while interrupts disabled" |
+| `23-scsi-cd-read-retry-changeable.patch` | Solaris 2.1/2.2: the CD reports the read retry count (mode page 1) as changeable. Their `sd` driver sets it to 0 when it opens the CD and gave up on the root file system when QEMU refused |
 
 ### OpenBIOS for the SS-20 (`patches/openbios/`)
 
@@ -222,6 +226,28 @@ Tips:
   the image unchanged. At target 3 the kernel loads, then hangs looking for
   its root disk. Solaris 2.5.1 printed a few "processor level 12 onboard
   interrupt not serviced" warnings at login; Solaris kept running.
+- **Solaris 2.1 and 2.2 on the same SS-20:** both install from CD and run
+  OpenWindows with Sun's ROM and patches 21-23. They have no TCX driver, so
+  use the cgthree (`VGA=cg3`, which QEMU shows at 1024 × 768), and
+  `-cpu "TI SuperSparc 51"`. Install onto a disk that already has a Sun label
+  (a blank image fails); give the CD 512-byte blocks and Sun-style mode pages
+  with `-global scsi-cd.physical_block_size=512
+  -global scsi-cd.quirk_mode_page_vendor_specific_apple=on
+  -global scsi-cd.quirk_mode_page_set_block_size=on`; and use an NVRAM with
+  `diag-switch?` false (a copy of the NEXTSTEP one works), since a network
+  boot attempt leaves the LANCE running into the kernel. At `ok`, type
+  `boot cdrom` to install; afterwards the ROM boots the disk. In menus,
+  Ctrl-N and Ctrl-P move when the arrow keys don't. Network settings as for
+  NEXTSTEP: 10.0.2.15, netmask 255.255.255.0, no name service.
+
+  ```sh
+  QEMU=build/qemu-system-sparc ROM=/path/to/ss20_v2.25_rom ISO=/path/to/solaris_2.1_sparc.iso \
+    DISK=sol21.qcow2 DISKFMT=qcow2 NVRAM=sol21-nvram.bin VGA=cg3 DISP=cocoa \
+    QEMU_ESP_IRQ_DELAY_US=0 scripts/boot-ss20.sh -cpu "TI SuperSparc 51" \
+    -global scsi-cd.physical_block_size=512 \
+    -global scsi-cd.quirk_mode_page_vendor_specific_apple=on \
+    -global scsi-cd.quirk_mode_page_set_block_size=on
+  ```
 - **SS-5:** use its own `NVRAM=` file; the SS-20's is rejected ("Incorrect
   configuration checksum") and reset to defaults. With the defaults,
   `diag-switch?` is true and the ROM tries a network boot first. That

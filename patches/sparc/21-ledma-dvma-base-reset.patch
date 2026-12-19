@@ -1,0 +1,26 @@
+LANCE DMA on the Sun machines: the ledma base-address register (top byte of the
+LANCE's 24-bit DMA addresses) resets to the DVMA base, 0xff000000, instead of 0.
+Solaris 2.1 and 2.2 never write it; with 0 their LANCE init block and rings
+went to IOMMU addresses outside their 64 MB DVMA window, so the chip read zeros
+and the le driver hung, or the IOMMU's error interrupts crashed the kernel.
+Systems that write the register are unaffected; NEXTSTEP uses a 16 MB window,
+where the IOMMU ignores the top byte anyway.
+
+--- a/hw/dma/sparc32_dma.c
++++ b/hw/dma/sparc32_dma.c
+@@ -243,6 +243,15 @@
+ 
+     memset(s->dmaregs, 0, DMA_SIZE);
+     s->dmaregs[0] = DMA_VER;
++    if (object_dynamic_cast(OBJECT(d), TYPE_SPARC32_LEDMA_DEVICE)) {
++        /*
++         * The LANCE puts out 24-bit addresses; the top byte comes from the
++         * ledma base address register.  It starts at the DVMA base, where
++         * Solaris 2.1/2.2 (which never write it) expect it; with 0 their
++         * descriptors went to unmapped IOMMU addresses.
++         */
++        s->dmaregs[3] = 0xff000000;
++    }
+ }
+ 
+ static const VMStateDescription vmstate_sparc32_dma_device = {
