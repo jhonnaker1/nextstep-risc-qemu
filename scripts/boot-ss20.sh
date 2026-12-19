@@ -7,7 +7,7 @@ cd "${0:A:h}"
 #              ROM=SPARCstation 20 OpenBoot 2.25 PROM image, DISK=hard disk image.
 #              OPENBIOS=path to openbios-builtin.elf built with patches/openbios: use it
 #              instead of ROM. It uses no NVRAM file and boots OPENBIOS_BOOT, the
-#              disk by default (CD: .../sd@2,0).
+#              disk by default (CD: .../sd@6,0).
 #              DISKFMT=disk image format (default raw; qcow2 for most Solaris images).
 #              DISKUNIT=SCSI target of the disk (default 3, where NEXTSTEP expects
 #              it; Solaris disks installed at target 0 need 0, and with OpenBIOS
@@ -29,9 +29,9 @@ export QEMU_ESP_IRQ_DELAY_US=${QEMU_ESP_IRQ_DELAY_US:-200}   # see sun4m/esp pat
 QEMU=${QEMU:-qemu-system-sparc}
 DISK=${DISK:-ns33-sparc.img}
 # The CD is at SCSI target 6, where Sun's ROM (cdrom alias) and a real Sun put it, so the disk
-# at target 3 is NEXTSTEP's sd0 (fstab root /dev/sd0a). Under OpenBIOS it stays at 2. It is a
-# -device so QEMU adds no empty default CD-ROM at target 2 (monitor: change cd FILE).
-CDUNIT=${CDUNIT:-$([[ -n $OPENBIOS ]] && echo 2 || echo 6)}
+# at target 3 is NEXTSTEP's sd0 (fstab root /dev/sd0a). It is a -device so QEMU adds no empty
+# default CD-ROM at target 2 (monitor: change cd FILE).
+CDUNIT=${CDUNIT:-6}
 # DISK may carry drive options ("disk.img,snapshot=on"): test and create only the file part
 [[ -f ${DISK%%,*} ]] || qemu-img create -f raw "${DISK%%,*}" 2G
 # Sun's ROM keeps its settings in a persistent NVRAM file (grown by QEMU). OpenBIOS gets

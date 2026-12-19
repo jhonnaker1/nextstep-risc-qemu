@@ -175,26 +175,26 @@ Tips:
   boots from the disk by itself, and with no key typed at `boot:` it goes
   on to the desktop through the graphical startup panel.
 - **SS-20 with OpenBIOS:** boots an installed disk to the desktop, with
-  sound and networking, and installs NEXTSTEP from CD onto a blank disk.
+  sound and networking, and installs NEXTSTEP from CD onto a blank disk
+  (install tested with the CD at target 2; booting the disk at target 6 too).
   It boots by full device path (OpenBIOS's `disk` alias means SCSI target 0):
   the disk by default, the CD with
-  `OPENBIOS_BOOT=/iommu/sbus/espdma/esp/sd@2,0`. It uses no NVRAM file, since
+  `OPENBIOS_BOOT=/iommu/sbus/espdma/esp/sd@6,0`. It uses no NVRAM file, since
   a saved `boot-command` would override the one the script passes. After the
   CD stage says "Press Return to restart", press Return, quit QEMU at the
   OpenBIOS banner, and start again without `OPENBIOS_BOOT`. Keep
   `QEMU_ESP_IRQ_DELAY_US` (the script sets it): without it the SCSI interrupt
   races its driver and the boot hangs.
-- **CD at SCSI target 6:** under Sun's ROM the script puts the CD at target
-  6, where the ROM's `cdrom` alias and a real Sun expect it (`CDUNIT=` to
-  change; OpenBIOS runs keep target 2). It is attached with
+- **CD at SCSI target 6:** the script puts the CD at target 6, where Sun's
+  ROM (`cdrom` alias) and a real Sun expect it, under OpenBIOS too
+  (`CDUNIT=` to change). It is attached with
   `-device scsi-cd`, so QEMU adds no empty default CD-ROM at target 2.
   NEXTSTEP numbers SCSI disks in target order, so the hard disk at target 3
   is `sd0` and root in `/etc/fstab` is `/dev/sd0a`. Disks set up with the
-  CD at target 2 (earlier versions of this script, and OpenBIOS) have
+  CD at target 2 (earlier versions of this script) have
   `/dev/sd1a`: change that line to `sd0a`, or run them with `CDUNIT=2`.
   To swap CDs from the QEMU monitor: `change cd FILE`.
-- **Fresh install with the CD at target 2 (NEXTSTEP 3.3 under OpenBIOS, or
-  `CDUNIT=2`):** the installer writes `/dev/sd0a` (the CD) as root in
+- **Fresh install with the CD at target 2 (`CDUNIT=2`):** the installer writes `/dev/sd0a` (the CD) as root in
   `/private/etc/fstab`, but the hard disk is `sd1`. Root then
   stays read-only, and startup stalls in every service that writes to disk.
   Change the line to `/dev/sd1a / 4.3 rw,noquota,noauto 0 1` before the
