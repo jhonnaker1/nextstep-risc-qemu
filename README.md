@@ -175,8 +175,7 @@ Tips:
   boots from the disk by itself, and with no key typed at `boot:` it goes
   on to the desktop through the graphical startup panel.
 - **SS-20 with OpenBIOS:** boots an installed disk to the desktop, with
-  sound and networking, and installs NEXTSTEP from CD onto a blank disk
-  (install tested with the CD at target 2; booting the disk at target 6 too).
+  sound and networking, and installs NEXTSTEP from CD onto a blank disk.
   It boots by full device path (OpenBIOS's `disk` alias means SCSI target 0):
   the disk by default, the CD with
   `OPENBIOS_BOOT=/iommu/sbus/espdma/esp/sd@6,0`. It uses no NVRAM file, since
@@ -193,9 +192,12 @@ Tips:
   is `sd0` and root in `/etc/fstab` is `/dev/sd0a`. Disks set up with the
   CD at target 2 (earlier versions of this script) have
   `/dev/sd1a`: change that line to `sd0a`, or run them with `CDUNIT=2`.
-  To swap CDs from the QEMU monitor: `change cd FILE`.
-- **Fresh install with the CD at target 2 (`CDUNIT=2`):** the installer writes `/dev/sd0a` (the CD) as root in
-  `/private/etc/fstab`, but the hard disk is `sd1`. Root then
+  To swap CDs from the QEMU monitor: `change cd FILE`. Fresh installs need
+  no `fstab` change: tested with NEXTSTEP 3.3 under OpenBIOS and OPENSTEP
+  4.2 under Sun's ROM.
+- **Fresh install with the CD at target 2 (`CDUNIT=2`):** the installer
+  writes `/dev/sd0a` (the CD) as root in `/private/etc/fstab`, but the hard
+  disk is `sd1`. Root then
   stays read-only, and startup stalls in every service that writes to disk.
   Change the line to `/dev/sd1a / 4.3 rw,noquota,noauto 0 1` before the
   second stage: in single-user mode (`-s` at `boot:`, then
@@ -205,8 +207,8 @@ Tips:
   (OpenBIOS untested). Pass the CD as `ISO=` and a new `DISK=` (and a separate
   `NVRAM=` copy to keep your NEXTSTEP settings). At `ok`, type `boot cdrom`.
   After the CD stage the ROM boots the disk by itself. With the CD at target
-  6 the installer's `/dev/sd0a` should be right as it stands (installing this
-  way is untested; with `CDUNIT=2`, fix `fstab` as described above).
+  6 the installer's `/dev/sd0a` is right as it stands (with `CDUNIT=2`, fix
+  `fstab` as described above).
 - **Solaris on the same SS-20:** Solaris 2.5.1, 2.6 and 7 disks installed
   at SCSI target 0 boot to login and OpenWindows with the patched QEMU and
   OpenBIOS. Pass `DISKUNIT=0 DISKFMT=qcow2` (for qcow2 images) and
