@@ -6,10 +6,11 @@ boot to the desktop on two emulated machines:
 - **HP 9000/715** (PA-RISC, `qemu-system-hppa -M 715`)
 - **Sun SPARCstation 20** (`qemu-system-sparc -M SS-20`)
 
-The SS-20's NEXTSTEP and OPENSTEP 4.2 disks also boot to the login panel on
-QEMU's **SPARCstation 5** (`-M SS-5`). The NEXTSTEP disk boots to the desktop
-on QEMU's **SPARCstation 10** (`-M SS-10`) and **SPARCstation 4** (`-M SS-4`).
-NEXTSTEP sound and networking work on all four Sun machines.
+The SS-20's NEXTSTEP and OPENSTEP 4.2 disks also boot on QEMU's
+**SPARCstation 5** (`-M SS-5`, to the login panel), **SPARCstation 10**
+(`-M SS-10`) and **SPARCstation 4** (`-M SS-4`) (both to the desktop).
+NEXTSTEP sound and networking work on all four Sun machines, and so do
+OPENSTEP's on the SS-20, SS-10 and SS-4.
 
 This is a personal fork, published as a patch set. It is **not** an upstream
 QEMU submission. See [About these patches](#about-these-patches).
@@ -223,12 +224,14 @@ Tips:
   "Data Access Error" at once). A fresh NVRAM net-boots, as on the SS-5: press
   Stop-A and set `diag-switch?` false and `boot-device` disk. This ROM's
   reset command is `reset`, not `reset-all`. Tested with 512 MB. Sound
-  (patch 18) and networking work.
+  (patch 18) and networking work. The SS-20's OPENSTEP 4.2 disk also runs,
+  with sound and networking, using a copy of the same NVRAM.
 - **SS-4:** needs patch 15 (and 16, 17 and 19 for sound). Set up its NVRAM
   as for the SS-5; an SS-5 NVRAM file also works (same machine ID), but
   then POST prints "Invalid sbus slot number 5": at `ok`, type
   `set-default sbus-probe-list` to get the SS-4's own list (40123). Tested
-  with 128 MB. Networking and sound work. For sound, the NVRAM also needs a
+  with 128 MB. Networking and sound work, under both NEXTSTEP and the
+  SS-20's OPENSTEP 4.2 disk (same NVRAM). For sound, the NVRAM also needs a
   startup script. The SS-4's TCX is on the board, so its ROM builds the TCX
   node itself (patch 17 can't reach it) with the sound chip's interrupt
   level, and the first beep freezes the machine. At `ok`, type `nvedit` and
