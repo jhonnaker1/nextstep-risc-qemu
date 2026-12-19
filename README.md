@@ -6,11 +6,10 @@ boot to the desktop on two emulated machines:
 - **HP 9000/715** (PA-RISC, `qemu-system-hppa -M 715`)
 - **Sun SPARCstation 20** (`qemu-system-sparc -M SS-20`)
 
-The SS-20's NEXTSTEP and OPENSTEP 4.2 disks also boot on QEMU's
-**SPARCstation 5** (`-M SS-5`, to the login panel), **SPARCstation 10**
-(`-M SS-10`) and **SPARCstation 4** (`-M SS-4`) (both to the desktop).
-NEXTSTEP sound and networking work on all four Sun machines, and so do
-OPENSTEP's on the SS-20, SS-10 and SS-4.
+The SS-20's NEXTSTEP and OPENSTEP 4.2 disks also boot to the desktop on
+QEMU's **SPARCstation 5** (`-M SS-5`), **SPARCstation 10** (`-M SS-10`) and
+**SPARCstation 4** (`-M SS-4`). Sound and networking work under both systems
+on all four Sun machines.
 
 This is a personal fork, published as a patch set. It is **not** an upstream
 QEMU submission. See [About these patches](#about-these-patches).
@@ -218,7 +217,7 @@ Tips:
   boot loader's `boot:` prompt within its 10-second countdown; `boot disk -v`
   at `ok` does not pass it on. Sound (patches 16 and 17) and networking
   work. The SS-20's
-  OPENSTEP 4.2 disk also boots to the login panel the same way. It needs no
+  OPENSTEP 4.2 disk also runs the same way, with sound and networking. It needs no
   `-icount`: with it, startup sat for a long time at "Resetting SCSI Bus".
 - **SS-10:** needs patch 14 and its own `NVRAM=` file (the SS-20's gives
   "Data Access Error" at once). A fresh NVRAM net-boots, as on the SS-5: press
