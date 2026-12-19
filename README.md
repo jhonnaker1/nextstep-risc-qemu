@@ -197,7 +197,9 @@ Tips:
   ROM is past its memory test (QEMU monitor: `sendkey stop-a`), type
   `setenv diag-switch? false` and `setenv boot-device disk`, and quit;
   later starts boot the disk directly (`setenv auto-boot? false` to stop at
-  `ok` and type `boot disk -v`). The SS-5's CS4231 sound chip is only a stub
+  `ok` and type `boot disk`). For verbose startup, type `-v` and Return at the
+  boot loader's `boot:` prompt within its 10-second countdown; `boot disk -v`
+  at `ok` does not pass it on. The SS-5's CS4231 sound chip is only a stub
   in QEMU, so there is no sound; networking and OPENSTEP are untested.
 - **SS-20 helpers:** `boot-ss20.sh` exposes the serial console and the QEMU
   monitor as plain files through `conbridge.py`: append to `cmd.txt` or
