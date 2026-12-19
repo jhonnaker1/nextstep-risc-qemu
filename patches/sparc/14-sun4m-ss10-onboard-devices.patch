@@ -1,0 +1,37 @@
+Subject: [PATCH] sun4m: give the SS-10 the SS-20's VSIMM, parallel port and DBRI
+
+The SS-10 and SS-20 share OpenBoot 2.25 code. On the SS-10 it probes the
+VSIMM register addresses as memory banks 4-7, and stops POST with
+"Probing Memory Bank #4 Data Access Error" when nothing answers there.
+
+Without the on-board parallel port and DBRI, the device tree the ROM hands to
+NEXTSTEP 3.3 differs, and the kernel panics in strcmp under
+sbus_attach/apply_range_to_range ("Data access exception").
+
+Add the same vsimm, bpp_base and dbri_base entries as the SS-20.
+
+--- a/hw/sparc/sun4m.c
++++ b/hw/sparc/sun4m.c
+@@ -1395,6 +1395,22 @@
+         .dma_base     = 0xef0400000ULL,
+         .esp_base     = 0xef0800000ULL,
+         .le_base      = 0xef0c00000ULL,
++        .bpp_base     = 0xef4800000ULL,   /* on-board, as on the SS-20 */
++        .dbri_base    = 0xee0000000ULL,   /* on-board DBRI (SpeakerBox audio) */
++        /* VSIMM slots: the shared SS-10/SS-20 OBP probes them as memory banks 4-7 */
++        .vsimm        = {
++            {
++                .reg_base  = 0x9c000000ULL,
++                .vram_base = 0xfc000000ULL
++            }, {
++                .reg_base  = 0x90000000ULL,
++                .vram_base = 0xf0000000ULL
++            }, {
++                .reg_base  = 0x94000000ULL
++            }, {
++                .reg_base  = 0x98000000ULL
++            }
++        },
+         .apc_base     = 0xefa000000ULL, /* XXX should not exist */
+         .aux1_base    = 0xff1800000ULL,
+         .aux2_base    = 0xff1a01000ULL,
