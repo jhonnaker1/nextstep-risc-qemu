@@ -33,6 +33,8 @@ else
 fi
 export QEMU_ESP_IRQ_DELAY_US=${QEMU_ESP_IRQ_DELAY_US:-200}   # see sun4m/esp patches
 QEMU=${QEMU:-qemu-system-sparc}
+# AUDIO=QEMU audio backend (default coreaudio on macOS, pa on Linux; none = silent).
+[[ $OSTYPE == darwin* ]] && AUDIO=${AUDIO:-coreaudio} || AUDIO=${AUDIO:-pa}
 DISK=${DISK:-ns33-sparc.img}
 # The CD is at SCSI target 6, where Sun's ROM (cdrom alias) and a real Sun put it, so the disk
 # at target 3 is NEXTSTEP's sd0 (fstab root /dev/sd0a). It is a -device so QEMU adds no empty
@@ -55,6 +57,6 @@ trap "kill $BR 2>/dev/null" EXIT
   -drive file="$DISK",format=${DISKFMT:-raw},if=scsi,bus=0,unit=${DISKUNIT:-3} \
   -drive file="$ISO",format=raw,if=none,id=cd,media=cdrom,readonly=on \
   -device scsi-cd,drive=cd,bus=scsi.0,scsi-id=$CDUNIT \
-  -audiodev coreaudio,id=snd0 \
+  -audiodev $AUDIO,id=snd0 \
   "${NVARGS[@]}" \
   -serial pipe:con -monitor pipe:mon "$@"

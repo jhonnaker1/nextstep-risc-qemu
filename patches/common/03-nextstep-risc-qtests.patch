@@ -1,0 +1,248 @@
+Subject: [PATCH] tests/qtest: register-level tests for the NeXTSTEP patches
+
+nextstep-risc-test checks, without a guest, what eight of the patches make
+the hardware do: the ledma DVMA base reset value (SS-20, SS-5), the M48T08
+NVRAM backing file, the TCX's 1152x900, the SS-10's DBRI and the SS-4's AFX,
+the MXCC stream-ready bits (a few SPARC instructions run by TCG), the
+53C710 register mirror on the 715's LASI, the COMMAND_GLOBAL machine reset
+and the Harmony audio chip. Each test fails on unpatched QEMU.
+
+Run: make check-qtest-sparc check-qtest-hppa, or
+  QTEST_QEMU_BINARY=./qemu-system-sparc tests/qtest/nextstep-risc-test
+
+--- a/tests/qtest/meson.build
++++ b/tests/qtest/meson.build
+@@ -150,6 +150,7 @@
+ qtests_avr = [ 'boot-serial-test' ]
+ 
+ qtests_hppa = \
++  ['nextstep-risc-test'] + \
+   qtests_filter + \
+   (config_all_devices.has_key('CONFIG_VGA') ? ['display-vga-test'] : [])
+ 
+@@ -199,7 +200,7 @@
+ qtests_sh4 = (config_all_devices.has_key('CONFIG_ISA_TESTDEV') ? ['endianness-test'] : [])
+ qtests_sh4eb = (config_all_devices.has_key('CONFIG_ISA_TESTDEV') ? ['endianness-test'] : [])
+ 
+-qtests_sparc = ['prom-env-test', 'm48t59-test', 'boot-serial-test'] + \
++qtests_sparc = ['prom-env-test', 'm48t59-test', 'boot-serial-test', 'nextstep-risc-test'] + \
+   qtests_filter
+ 
+ qtests_sparc64 = \
+--- /dev/null
++++ b/tests/qtest/nextstep-risc-test.c
+@@ -0,0 +1,214 @@
++/*
++ * Register-level tests for the nextstep-risc-qemu patches (NeXTSTEP 3.3
++ * RISC and OPENSTEP 4.2 on the HP 715 and the sun4m SPARCstations).
++ *
++ * Each test checks what one patch makes the hardware do, without a guest:
++ * reset values, register decoding, the NVRAM backing file, the machine
++ * reset command, and (with a few instructions of SPARC code run by TCG)
++ * the SuperSPARC MXCC's stream-ready bits.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "libqtest.h"
++#include "qemu/bswap.h"
++
++/* ------------------------------------------------------------------ sparc */
++
++/*
++ * sparc/21: the ledma base-address register (LANCE DMA addresses' top byte)
++ * resets to the DVMA base.  The ledma is the second register block of the
++ * DMA controller; the base register is its fourth word.
++ */
++static void test_ledma_base(const void *data)
++{
++    const char *machine = data;
++    uint64_t dma_base = strcmp(machine, "SS-5") ? 0xef0400000ULL : 0x78400000;
++    QTestState *qts = qtest_initf("-M %s", machine);
++
++    g_assert_cmphex(qtest_readl(qts, dma_base + 0x10 + 0x0c), ==, 0xff000000);
++    qtest_quit(qts);
++}
++
++/*
++ * sparc/03: Sun's OBP keeps its settings in the M48T08 NVRAM; with an mtd
++ * drive the NVRAM is loaded from that file and every write goes back to it.
++ */
++#define SS20_NVRAM 0xff1200000ULL
++
++static void test_nvram_file(void)
++{
++    g_autofree char *path = NULL;
++    int fd = g_file_open_tmp("nvram-XXXXXX", &path, NULL);
++    uint8_t buf[0x2000] = { 0 };
++    QTestState *qts;
++
++    g_assert(fd >= 0);
++    buf[0x200] = 0x5a;
++    g_assert_cmpint(write(fd, buf, sizeof(buf)), ==, sizeof(buf));
++    close(fd);
++
++    qts = qtest_initf("-M SS-20 -drive file=%s,format=raw,if=mtd", path);
++    g_assert_cmphex(qtest_readb(qts, SS20_NVRAM + 0x200), ==, 0x5a);
++    qtest_writeb(qts, SS20_NVRAM + 0x100, 0xa5);
++    qtest_quit(qts);
++
++    fd = open(path, O_RDONLY);
++    g_assert(fd >= 0);
++    g_assert_cmpint(pread(fd, buf, 1, 0x100), ==, 1);
++    g_assert_cmphex(buf[0], ==, 0xa5);
++    close(fd);
++    unlink(path);
++}
++
++/* sparc/06: the TCX takes NEXTSTEP's and Sun's 1152x900. */
++static void test_tcx_1152(void)
++{
++    QTestState *qts = qtest_init("-M SS-20 -vga tcx -g 1152x900x24");
++
++    qtest_quit(qts);
++}
++
++/*
++ * sparc/14, 15, 18: the SS-10 gets the SS-20's on-board DBRI, and the SS-4
++ * the AFX register its ROM probes for the on-board TCX.
++ */
++static void test_onboard_device(const void *data)
++{
++    const char *machine = data;
++    const char *dev = strcmp(machine, "SS-4") ? "dev: sun4m-dbri" : "dev: tcx_afx";
++    QTestState *qts = qtest_initf("-M %s", machine);
++    g_autofree char *tree = qtest_hmp(qts, "info qtree");
++
++    g_assert(strstr(tree, dev));
++    qtest_quit(qts);
++}
++
++/*
++ * sparc/24: the MXCC stream source and destination registers read back with
++ * the ready bit (bit 63) set; SunOS 4.1.4 and Solaris 8/9 poll for it after
++ * every block copy.  ASI loads need the CPU, so a few instructions run as the
++ * boot ROM and leave the upper words, then a marker, at physical 0x1000.
++ */
++static const uint32_t mxcc_rom[] = {
++    0x03007000, 0x82106100,     /* set 0x01c00100, %g1 */
++    0xd0984040,                 /* ldda [%g1] 2, %o0 */
++    0x05007000, 0x8410a200,     /* set 0x01c00200, %g2 */
++    0xd4988040,                 /* ldda [%g2] 2, %o2 */
++    0x07000004,                 /* set 0x1000, %g3 */
++    0xd0a0c400,                 /* sta %o0, [%g3] 0x20 */
++    0x8600e004,                 /* add %g3, 4, %g3 */
++    0xd4a0c400,                 /* sta %o2, [%g3] 0x20 */
++    0x8600e004,                 /* add %g3, 4, %g3 */
++    0x19180372, 0x981322fe,     /* set 0x600dcafe, %o4 */
++    0xd8a0c400,                 /* sta %o4, [%g3] 0x20 */
++    0x10800000, 0x01000000,     /* 1: ba 1b; nop */
++};
++
++static void test_mxcc_ready(void)
++{
++    g_autofree char *path = NULL;
++    int fd = g_file_open_tmp("mxcc-rom-XXXXXX", &path, NULL);
++    uint32_t be[ARRAY_SIZE(mxcc_rom)];
++    QTestState *qts;
++    gint64 end;
++    int i;
++
++    g_assert(fd >= 0);
++    for (i = 0; i < ARRAY_SIZE(mxcc_rom); i++) {
++        be[i] = cpu_to_be32(mxcc_rom[i]);
++    }
++    g_assert_cmpint(write(fd, be, sizeof(be)), ==, sizeof(be));
++    close(fd);
++
++    qts = qtest_initf("-M SS-20 -bios %s -accel tcg", path);
++    end = g_get_monotonic_time() + 10 * G_USEC_PER_SEC;
++    while (qtest_readl(qts, 0x1008) != 0x600dcafe) {
++        g_assert(g_get_monotonic_time() < end);
++        g_usleep(10000);
++    }
++    g_assert_cmphex(qtest_readl(qts, 0x1000) & 0x80000000, !=, 0);
++    g_assert_cmphex(qtest_readl(qts, 0x1004) & 0x80000000, !=, 0);
++    qtest_quit(qts);
++    unlink(path);
++}
++
++/* ------------------------------------------------------------------- hppa */
++
++#define LASI_715 0xf0100000
++
++/*
++ * hppa/02: the 53C710 decodes only six address bits, so its registers repeat
++ * every 0x40 bytes across the LASI SCSI slot (NEXTSTEP uses a mirror).
++ */
++static void test_ncr710_mirror(void)
++{
++    QTestState *qts = qtest_init("-M 715");
++    uint64_t scsi = LASI_715 + 0x6000 + 0x100;
++    uint32_t any = 0;
++    int off;
++
++    /* SCRATCH (0x34) is plain storage: write it at a mirror, read it back. */
++    qtest_writel(qts, scsi + 0x80 + 0x34, 0x12345678);
++    g_assert_cmphex(qtest_readl(qts, scsi + 0x34), ==, 0x12345678);
++    for (off = 0; off < 0x40; off += 4) {
++        if (off == 0x0c || off == 0x14) {
++            continue;       /* DSTAT/ISTAT: reading clears status bits */
++        }
++        any |= qtest_readl(qts, scsi + off);
++        g_assert_cmphex(qtest_readl(qts, scsi + off), ==,
++                        qtest_readl(qts, scsi + 0x40 + off));
++    }
++    g_assert_cmphex(any, !=, 0);
++    qtest_quit(qts);
++}
++
++/* hppa/04: writing CMD_RESET to COMMAND_GLOBAL resets the machine. */
++static void test_cmd_global_reset(void)
++{
++    QTestState *qts = qtest_init("-M 715");
++
++    qtest_writel(qts, 0xfffe0030, 5);
++    qtest_qmp_eventwait(qts, "RESET");
++    qtest_quit(qts);
++}
++
++/* hppa/07: the Harmony audio chip answers at LASI + 0x4000 (clock running). */
++static void test_harmony(void)
++{
++    QTestState *qts = qtest_init("-M 715");
++
++    g_assert_cmphex(qtest_readl(qts, LASI_715 + 0x4000 + 0x3c) & 1, ==, 1);
++    qtest_quit(qts);
++}
++
++int main(int argc, char **argv)
++{
++    const char *arch = qtest_get_arch();
++
++    g_test_init(&argc, &argv, NULL);
++
++    if (!strcmp(arch, "sparc")) {
++        qtest_add_data_func("/nextstep-risc/sparc/ledma-base/SS-20", "SS-20",
++                            test_ledma_base);
++        qtest_add_data_func("/nextstep-risc/sparc/ledma-base/SS-5", "SS-5",
++                            test_ledma_base);
++        qtest_add_func("/nextstep-risc/sparc/nvram-file", test_nvram_file);
++        qtest_add_func("/nextstep-risc/sparc/tcx-1152x900", test_tcx_1152);
++        qtest_add_data_func("/nextstep-risc/sparc/onboard/SS-10", "SS-10",
++                            test_onboard_device);
++        qtest_add_data_func("/nextstep-risc/sparc/onboard/SS-4", "SS-4",
++                            test_onboard_device);
++        if (qtest_has_accel("tcg")) {
++            qtest_add_func("/nextstep-risc/sparc/mxcc-ready", test_mxcc_ready);
++        }
++    } else if (!strcmp(arch, "hppa")) {
++        qtest_add_func("/nextstep-risc/hppa/ncr710-mirror", test_ncr710_mirror);
++        qtest_add_func("/nextstep-risc/hppa/cmd-global-reset",
++                       test_cmd_global_reset);
++        qtest_add_func("/nextstep-risc/hppa/harmony", test_harmony);
++    }
++
++    return g_test_run();
++}

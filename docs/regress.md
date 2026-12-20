@@ -48,6 +48,9 @@ for this project, with `/path/to/` where your files go:
       of the screen (or `"on": "serial"`) matches, case-insensitive; a list
       of REGEXes means any of them,
     - `{"type": "-v\r"}`: type on the machine's keyboard,
+      with `"retype_if": "REGEX"` it types again (up to 3 times) when the
+      screen then shows REGEX once more than before, within `"within"`
+      seconds (default 8): under load a key can repeat (`boot diisk0`),
     - `{"sleep": 5}`,
   - `fail`: REGEXes that fail the test at once if the serial console shows
     them (e.g. `"panic\\b"`).

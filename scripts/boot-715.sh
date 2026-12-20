@@ -7,7 +7,8 @@
 # QEMU monitor commands can be appended to monitor.cmd, e.g.:
 #   echo "screendump $PWD/shot.ppm" >> monitor.cmd
 # MEM=RAM in MB (default 256, the 715's maximum); WIDTH/HEIGHT=screen size (default 1024x768;
-# NEXTSTEP adapts by itself; works up to 2048x1536).
+# NEXTSTEP adapts by itself; works up to 2048x1536). DISP=QEMU display (default cocoa on macOS,
+# gtk on Linux), AUDIO=QEMU audio backend (default coreaudio on macOS, pa on Linux; none = silent).
 cd "${0:A:h}"
 BOOT=${1:-cd}; shift 2>/dev/null
 ISO=${ISO:?set ISO to the NEXTSTEP 3.3 RISC CD image}
@@ -16,6 +17,8 @@ BUNDLE=${0:A:h:h}
 [[ -z $QEMU && -x $BUNDLE/bin/qemu-system-hppa ]] && QEMU=$BUNDLE/bin/qemu-system-hppa
 [[ -z $FW && -f $BUNDLE/share/qemu/hppa-firmware-nextstep.img ]] && FW=$BUNDLE/share/qemu/hppa-firmware-nextstep.img
 QEMU=${QEMU:-qemu-system-hppa}
+if [[ $OSTYPE == darwin* ]]; then DISP=${DISP:-cocoa} AUDIO=${AUDIO:-coreaudio}
+else DISP=${DISP:-gtk} AUDIO=${AUDIO:-pa}; fi
 # Patched SeaBIOS-hppa firmware (512-byte-aligned boot reads), if built
 BIOSARG=(); [[ -n $FW && -f $FW ]] && BIOSARG=(-bios "$FW")
 [[ $BOOT == cd ]] && ORDER=d || ORDER=c
@@ -27,6 +30,6 @@ tail -f monitor.cmd | "$QEMU" -M 715 -m ${MEM:-256} \
   "${CDARG[@]}" \
   -boot order=$ORDER \
   -serial file:serial.log \
-  -display cocoa \
-  -audiodev coreaudio,id=snd0 \
+  -display $DISP \
+  -audiodev $AUDIO,id=snd0 \
   -monitor stdio "${BIOSARG[@]}" "$@"

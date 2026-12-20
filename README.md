@@ -48,6 +48,7 @@ the order below.
 |---|---|
 | `01-qemu-timer-submillisecond.patch` | On macOS, wait accurately for timers due in under a millisecond, so short emulated hardware delays (such as the 200 µs SCSI interrupt delay) aren't stretched to a millisecond or more |
 | `02-ptimer-wrap-on-late-read.patch` | New `PTIMER_POLICY_WRAP_ON_LATE_READ`: a periodic timer read after it expired, but before QEMU ran its tick, returns where the counter would be instead of 0. Used by the SS-20 timer (next section). |
+| `03-nextstep-risc-qtests.patch` | Tests only: `tests/qtest/nextstep-risc-test`, register-level checks of patches hppa/02, 04, 07 and sparc/03, 06, 14-15, 21, 24 (see Testing) |
 
 ### HP 715 (`patches/hppa/`)
 
@@ -112,7 +113,8 @@ then crashes when it starts loading the kernel.
 ## Downloads
 
 [Releases](https://github.com/jhonnaker1/nextstep-risc-qemu/releases) has a
-ready-built download for macOS on Apple silicon: QEMU with every patch here,
+ready-built download for macOS on Apple silicon, and one for Linux on x86-64
+(built by GitHub Actions): QEMU with every patch here,
 the patched SeaBIOS-hppa and OpenBIOS firmware, the libraries it needs, and
 the launch scripts. See [docs/bundle.md](docs/bundle.md) for using it and
 [docs/release.md](docs/release.md) for how it is made. Guest media and Sun's
@@ -145,9 +147,15 @@ make
 
 ## Testing
 
-[docs/regress.md](docs/regress.md): `scripts/regress.py` boots your own
-disks hidden (with `-snapshot`), types `-v` at `boot:` and checks the
-screen and serial console for the login panel or prompt, on every machine.
+- `tests/qtest/nextstep-risc-test` (from `patches/common/03`): register-level
+  checks of eight patches, no guest needed, each failing on unpatched QEMU.
+  GitHub Actions runs them with QEMU's own SPARC and HPPA tests on every
+  change; locally: `make check-qtest-sparc check-qtest-hppa` (QEMU's SPARC
+  tests need the patched OpenBIOS as `build/pc-bios/openbios-sparc32`, see
+  [docs/release.md](docs/release.md)).
+- [docs/regress.md](docs/regress.md): `scripts/regress.py` boots your own
+  disks hidden (with `-snapshot`), types `-v` at `boot:` and checks the
+  screen and serial console for the login panel or prompt, on every machine.
 
 ## Running
 
@@ -186,8 +194,9 @@ QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso \
   OPENBIOS=/path/to/openbios-builtin.elf VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
 ```
 
-Both scripts use `-audiodev coreaudio` (macOS); change it to your platform's
-audio backend elsewhere.
+Both scripts use CoreAudio (and the HP 715 a Cocoa window) on macOS, and
+PulseAudio (which PipeWire also serves) and GTK on Linux; set `AUDIO=` (e.g.
+`alsa`, `sdl` or `none`) or `DISP=` to change that. On Linux they need `zsh`.
 
 Tips:
 

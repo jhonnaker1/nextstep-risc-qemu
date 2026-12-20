@@ -133,7 +133,8 @@
      "timeout": 180
     },
     {
-     "type": "boot disk\r"
+     "type": "boot disk\r",
+     "retype_if": "can't open boot device"
     },
     {
      "wait": "^boot:",
@@ -172,7 +173,8 @@
      "timeout": 180
     },
     {
-     "type": "boot disk\r"
+     "type": "boot disk\r",
+     "retype_if": "can't open boot device"
     },
     {
      "wait": "^boot:",
@@ -211,7 +213,8 @@
      "timeout": 180
     },
     {
-     "type": "boot disk\r"
+     "type": "boot disk\r",
+     "retype_if": "can't open boot device"
     },
     {
      "wait": "^boot:",
@@ -331,7 +334,8 @@
      "timeout": 180
     },
     {
-     "type": "boot disk0\r"
+     "type": "boot disk0\r",
+     "retype_if": "can't open boot device"
     },
     {
      "wait": "console login",
@@ -365,7 +369,8 @@
      "timeout": 180
     },
     {
-     "type": "boot disk0\r"
+     "type": "boot disk0\r",
+     "retype_if": "can't open boot device"
     },
     {
      "wait": [
@@ -402,7 +407,8 @@
      "timeout": 180
     },
     {
-     "type": "boot disk0\r"
+     "type": "boot disk0\r",
+     "retype_if": "can't open boot device"
     },
     {
      "wait": [
@@ -464,7 +470,8 @@
      "timeout": 180
     },
     {
-     "type": "boot disk0\r"
+     "type": "boot disk0\r",
+     "retype_if": "can't open boot device"
     },
     {
      "wait": [
@@ -501,7 +508,8 @@
      "timeout": 180
     },
     {
-     "type": "boot disk0\r"
+     "type": "boot disk0\r",
+     "retype_if": "can't open boot device"
     },
     {
      "wait": [

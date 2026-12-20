@@ -10,13 +10,30 @@ Unpacks the archive into a temporary folder and, using only what is inside it:
   finds share/qemu by itself).
 No guest media or Sun PROMs are needed.
 """
-import subprocess, sys, tarfile, tempfile, time
+import re, subprocess, sys, tarfile, tempfile, time
 from pathlib import Path
+
+LINUX = sys.platform.startswith('linux')
 
 SYSTEM = ('/System/', '/usr/lib/', '@executable_path/../lib/', '@loader_path/')
 
 
+def check_libraries_linux(root):
+    """Every library resolves; the bundled ones (not system ones) from the download's lib/."""
+    bundled = {f.name for f in (root / 'lib').iterdir()}
+    for f in sorted((root / 'bin').iterdir()) + sorted((root / 'lib').iterdir()):
+        out = subprocess.run(['ldd', str(f)], capture_output=True, text=True).stdout
+        if 'not found' in out:
+            sys.exit(f'FAIL {f.name}: {out}')
+        for name, path in re.findall(r'(\S+) => (\S+)', out):
+            if name in bundled and not path.startswith(str(root / 'lib') + '/'):
+                sys.exit(f'FAIL {f.name} loads {name} from {path}, not from lib/')
+    print(f'ok   libraries: all found, {len(bundled)} from the download')
+
+
 def check_libraries(root):
+    if LINUX:
+        return check_libraries_linux(root)
     for f in sorted((root / 'bin').iterdir()) + sorted((root / 'lib').iterdir()):
         out = subprocess.run(['otool', '-L', str(f)], check=True, capture_output=True, text=True).stdout
         for line in out.splitlines()[1:]:

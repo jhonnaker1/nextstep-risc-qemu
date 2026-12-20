@@ -1,6 +1,13 @@
-# Making a macOS release download
+# Making a release download
 
-Done on a Mac with Homebrew (glib, pixman, libslirp, libpng, jpeg-turbo,
+The Linux x86-64 download is built by GitHub Actions
+([.github/workflows/linux.yml](../.github/workflows/linux.yml)) on every
+change to `patches/` or `scripts/`, with the same steps as below on Ubuntu
+22.04: patches, QEMU, both firmware builds, the tests of step 5, packaging
+and the smoke test. Its archive is the run's artifact; download it from the
+run's page and attach it to the release.
+
+The macOS download is made on a Mac with Homebrew (glib, pixman, libslirp, libpng, jpeg-turbo,
 zstd, ninja, meson's Python), plus `hppa-linux-gnu-` and `sparc-linux-gnu-`
 cross compilers and `toke` from fcode-utils on the `PATH`.
 
@@ -34,10 +41,21 @@ cross compilers and `toke` from fcode-utils on the `PATH`.
    ```
 
 4. OpenBIOS: `cd roms/openbios && ./config/scripts/switch-arch sparc32 && make`.
-5. Package and test, from this repository:
+5. Tests, in `build/`: put the patched OpenBIOS where QEMU's own SPARC tests
+   look for the default one (stock OpenBIOS no longer starts on the patched
+   SS-4 and Voyager; see patches/openbios/02), then run our register-level
+   tests (`patches/common/03`), QEMU's SPARC and HPPA tests and the ptimer
+   unit test:
 
    ```sh
-   python3 scripts/package-macos.py --tree /path/to/qemu-11.1.4 --out dist
+   rm pc-bios/openbios-sparc32
+   cp ../roms/openbios/obj-sparc32/openbios-builtin.elf pc-bios/openbios-sparc32
+   ./pyvenv/bin/meson test --suite qtest-sparc --suite qtest-hppa ptimer-test
+   ```
+6. Package and test, from this repository:
+
+   ```sh
+   python3 scripts/package.py --tree /path/to/qemu-11.1.4 --out dist
    python3 scripts/smoke-bundle.py dist/nextstep-risc-qemu-*-macos-arm64.tar.gz
    ```
 
@@ -45,9 +63,9 @@ cross compilers and `toke` from fcode-utils on the `PATH`.
    rewrites their load paths, signs everything ad hoc and refuses to package
    if a local path or the user name is inside. The smoke test unpacks the
    archive and starts the HP 715, SS-20 and SS-5 firmware from it.
-6. Boot real guests from the download: `python3 scripts/regress.py
+7. Boot real guests from the download: `python3 scripts/regress.py
    my-tests.json --qemu dist/nextstep-risc-qemu-*-macos-arm64/bin` (see
    [regress.md](regress.md)).
-7. Pack the patched source tree (without `build/` and firmware build output)
+8. Pack the patched source tree (without `build/` and firmware build output)
    as `nextstep-risc-qemu-11.1.4-COMMIT-source.tar.xz`, and publish both
    archives and the `.sha256` file as a GitHub release.

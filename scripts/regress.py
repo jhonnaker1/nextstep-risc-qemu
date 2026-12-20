@@ -129,6 +129,24 @@ class Test:
     def type(self, text):
         subprocess.run([sys.executable, '-I', str(self.work / self.kbd), text], check=True)
 
+    def type_checked(self, step):
+        """Type, and type again (up to 3 times) if the screen then shows `retype_if` once
+        more than before: under load a key can auto-repeat ("diisk0")."""
+        pat = re.compile(step['retype_if'], re.I)
+        count = lambda: sum(bool(pat.search(l)) for l in self.screen())
+        for attempt in range(3):
+            before = count()
+            self.type(step['type'])
+            end = time.time() + step.get('within', 8)
+            while time.time() < end:
+                if count() > before:
+                    break
+                time.sleep(0.5)
+            else:
+                return
+            say(f'      {self.name}: "{step["retype_if"]}" after typing, typing again')
+        raise Failure(f'"{step["retype_if"]}" after typing {step["type"]!r} 3 times')
+
     def run(self):
         t0 = time.time()
         if self.work.exists():
@@ -151,6 +169,8 @@ class Test:
             for step in self.spec['steps']:
                 if 'wait' in step:
                     last = self.wait(step)
+                elif 'type' in step and 'retype_if' in step:
+                    self.type_checked(step)
                 elif 'type' in step:
                     self.type(step['type'])
                 elif 'sleep' in step:

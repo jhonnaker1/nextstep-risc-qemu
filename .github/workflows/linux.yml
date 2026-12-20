@@ -1,0 +1,96 @@
+# Linux x86-64 build: QEMU 11.1.4 with every patch, the patched firmware, the
+# register-level tests and QEMU's own SPARC/HPPA tests, then a release download
+# (kept as this run's artifact; publishing a release stays a manual step).
+name: Linux build and tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['patches/**', 'scripts/**', '.github/workflows/linux.yml']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential ninja-build python3-venv pkg-config flex bison \
+            libglib2.0-dev libpixman-1-dev libslirp-dev zlib1g-dev \
+            libgtk-3-dev libpulse-dev libasound2-dev patchelf \
+            gcc-hppa-linux-gnu gcc-sparc64-linux-gnu fcode-utils xsltproc
+
+      - name: QEMU 11.1.4 source
+        run: |
+          curl -fsSLO https://download.qemu.org/qemu-11.1.4.tar.xz
+          echo "2ec793f6eb71425797906837e05f7539df2ba580810d5bcfcbb06f2dc9b07458  qemu-11.1.4.tar.xz" | sha256sum -c
+          tar xf qemu-11.1.4.tar.xz
+
+      - name: Apply the patches (no fuzz)
+        working-directory: qemu-11.1.4
+        run: |
+          for p in ../patches/common/*.patch ../patches/hppa/*.patch \
+                   ../patches/sparc/*.patch ../patches/openbios/*.patch; do
+            echo "== $p"; patch -p1 --fuzz=0 --no-backup-if-mismatch < "$p"
+          done
+
+      - name: Configure and build QEMU
+        working-directory: qemu-11.1.4
+        run: |
+          T=$PWD; mkdir build && cd build
+          ../configure --target-list=hppa-softmmu,sparc-softmmu --enable-gtk \
+            --audio-drv-list=pa,alsa --enable-slirp --disable-docs --disable-werror \
+            --disable-gnutls --disable-nettle --disable-gcrypt --disable-curl --disable-libssh \
+            --disable-capstone --disable-sdl --disable-sdl-image --disable-vte \
+            --disable-fuse --disable-libiscsi --disable-libnfs --disable-opengl \
+            --disable-virglrenderer --disable-spice --disable-libusb --disable-usb-redir \
+            --disable-smartcard --disable-lzo --disable-snappy --disable-bzip2 --disable-curses \
+            --disable-libudev --disable-rbd --disable-dbus-display --disable-seccomp \
+            --disable-numa --disable-linux-aio --disable-linux-io-uring --disable-cap-ng \
+            --disable-attr --disable-brlapi \
+            --extra-cflags="-ffile-prefix-map=$T=qemu-11.1.4"
+          ninja qemu-system-sparc qemu-system-hppa qemu-img
+
+      - name: SeaBIOS-hppa (patched)
+        working-directory: qemu-11.1.4/roms/seabios-hppa
+        run: |
+          echo seabios-hppa-v25-0-g6d6a72c2 > .version
+          # the 64-bit half needs a compiler this build doesn't install; it isn't used
+          make parisc CROSS_PREFIX=hppa-linux-gnu- PYTHON=python3 CPP=hppa-linux-gnu-cpp \
+            EXTRAVERSION=-nextstep-risc-qemu || true
+          hppa-linux-gnu-strip -o ../../build/hppa-firmware-nextstep.img out/hppa-firmware.img
+          grep -q -- -nextstep-risc-qemu ../../build/hppa-firmware-nextstep.img
+
+      - name: OpenBIOS (patched)
+        working-directory: qemu-11.1.4/roms/openbios
+        run: ./config/scripts/switch-arch sparc32 && make
+
+      - name: Tests (ours, QEMU's SPARC and HPPA tests, ptimer)
+        working-directory: qemu-11.1.4/build
+        run: |
+          # QEMU's SPARC tests start the default OpenBIOS; stock OpenBIOS no longer
+          # starts on the patched microSPARC-II machines (patches/openbios/02).
+          rm -f pc-bios/openbios-sparc32
+          cp ../roms/openbios/obj-sparc32/openbios-builtin.elf pc-bios/openbios-sparc32
+          ./pyvenv/bin/meson test --print-errorlogs --suite qtest-sparc --suite qtest-hppa ptimer-test
+
+      - name: Package and smoke-test the download
+        run: |
+          python3 scripts/package.py --tree qemu-11.1.4 --out dist
+          python3 scripts/smoke-bundle.py dist/nextstep-risc-qemu-*-linux-x86_64.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nextstep-risc-qemu-linux-x86_64
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256

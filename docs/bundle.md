@@ -1,8 +1,9 @@
-# nextstep-risc-qemu for macOS
+# nextstep-risc-qemu downloads
 
 QEMU 11.1.4 with the patches from
 [nextstep-risc-qemu](https://github.com/jhonnaker1/nextstep-risc-qemu), built
-for macOS on Apple silicon. It runs NeXTSTEP 3.3 RISC and OPENSTEP 4.2 on an
+for macOS on Apple silicon (`-macos-arm64`) or Linux on x86-64
+(`-linux-x86_64`). It runs NeXTSTEP 3.3 RISC and OPENSTEP 4.2 on an
 emulated HP 715 (PA-RISC) and Sun SPARCstation 20, 10, 5 and 4, plus SunOS
 4.1.4 and Solaris 2.1 to 9 on the SPARCstation 20. The repository's README
 has the full notes.
@@ -10,7 +11,7 @@ has the full notes.
 | Folder | Contents |
 | --- | --- |
 | `bin/` | `qemu-system-sparc`, `qemu-system-hppa`, `qemu-img` |
-| `lib/` | the libraries they need (from Homebrew), so nothing else has to be installed |
+| `lib/` | macOS: the libraries they need (from Homebrew), so nothing else has to be installed; Linux: the ones a desktop may lack (see below) |
 | `share/qemu/` | firmware: QEMU's own, plus the patched `hppa-firmware-nextstep.img` (HP 715) and OpenBIOS (`openbios-sparc32-nextstep.elf`, also installed as QEMU's default `openbios-sparc32`, since QEMU's stock OpenBIOS doesn't start on the patched SS-5) |
 | `scripts/` | `boot-715.sh` and `boot-ss20.sh`, which use the QEMU and firmware in this download |
 | `licenses/` | licenses of QEMU, the firmware, this project and the bundled libraries |
@@ -20,12 +21,24 @@ OpenBoot PROMs. You need your own.
 
 ## First start
 
-The binaries are signed ad hoc, not notarized. If macOS blocks them, remove
-the download's quarantine flag once:
+**macOS:** the binaries are signed ad hoc, not notarized. If macOS blocks
+them, remove the download's quarantine flag once:
 
 ```sh
 xattr -dr com.apple.quarantine nextstep-risc-qemu-*-macos-arm64
 ```
+
+**Linux:** built on Ubuntu 22.04, so it needs glibc 2.35 or newer (Ubuntu
+22.04, Debian 12, Fedora 36 and later). It uses the system's GTK 3 for the
+window, PulseAudio (or PipeWire's PulseAudio service) or ALSA for sound, and
+glib; `lib/` has the rest. The scripts need `zsh` and `python3`:
+
+```sh
+sudo apt install zsh libgtk-3-0 libpulse0    # Debian/Ubuntu, if not there yet
+```
+
+The scripts open a GTK window and use PulseAudio by default; `AUDIO=alsa` or
+`AUDIO=none` changes the sound, and `DISP=` the display.
 
 The scripts change into `scripts/` and keep their logs, NVRAM files and
 default disks there, so give `ISO=`, `DISK=` and `ROM=` as absolute paths.
@@ -48,12 +61,13 @@ OpenBIOS (no `ROM=`):
 
 ```sh
 ISO=/path/to/NeXTSTEP-3.3-RISC.iso DISK=/path/to/ns33-sparc.img ROM=/path/to/ss20_v2.25_rom \
-  VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
+  VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh   # Linux: DISP=gtk
 ISO=/path/to/NeXTSTEP-3.3-RISC.iso DISK=/path/to/ns33-sparc.img \
-  VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
+  VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh   # Linux: DISP=gtk
 ```
 
-The script creates a 2 GB disk if `DISK=` doesn't exist. With Sun's PROM,
+The SPARC script shows nothing unless `DISP=` is set (`cocoa` on macOS,
+`gtk` on Linux). It creates a 2 GB disk if `DISK=` doesn't exist. With Sun's PROM,
 at `ok` type `boot cdrom` to install; on the first boot from disk type
 `setenv boot-device disk` and `setenv diag-switch? false`. The SS-5, SS-10
 and SS-4 take `MACH=SS-5`, `MACH=SS-10` or `MACH=SS-4` with their own PROM

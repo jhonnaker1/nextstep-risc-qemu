@@ -1,21 +1,30 @@
 #!/usr/bin/env python3
-"""Package a macOS release download from a built, patched QEMU 11.1.4 tree.
+"""Package a release download (macOS or Linux) from a built, patched QEMU 11.1.4 tree.
 
-Usage: package-macos.py --tree QEMU_TREE [--out DIR] [--name NAME]
+Usage: package.py --tree QEMU_TREE [--out DIR] [--name NAME]
 
 QEMU_TREE is qemu-11.1.4 with every patch in patches/ applied, built in QEMU_TREE/build
 (qemu-system-sparc, qemu-system-hppa, qemu-img), with the patched firmware built too:
   QEMU_TREE/build/hppa-firmware-nextstep.img          (roms/seabios-hppa, stripped)
   QEMU_TREE/roms/openbios/obj-sparc32/openbios-builtin.elf
 See docs/release.md. The download gets bin/, lib/ (the non-system libraries, rewritten to
-load from the download and ad-hoc signed), share/qemu/ (firmware), scripts/, licenses/,
+load from the download; on macOS also ad-hoc signed), share/qemu/ (firmware), scripts/, licenses/,
 README.md and BUILD-INFO.txt, and is written as NAME.tar.gz with a .sha256 file.
 """
 import argparse, hashlib, json, os, platform, re, shutil, subprocess, sys, tarfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+LINUX = sys.platform.startswith('linux')
 SYSTEM = ('/System/', '/usr/lib/')
+# Linux: libraries every desktop has, tied to its graphics, sound and C library; these stay
+# the system's (glib, too: GTK on the system loads its own). Everything else is bundled.
+LINUX_SYSTEM = re.compile(r'lib(c|m|dl|rt|pthread|resolv|util|gcc_s|stdc\+\+|z|ffi|selinux|'
+    r'pcre2?(-8)?|mount|blkid|uuid|glib|gio|gobject|gmodule|gthread|gtk|gdk|pango|cairo|atk|'
+    r'atspi|harfbuzz|fontconfig|freetype|fribidi|png16|jpeg|tiff|epoxy|EGL|GL|GLX|GLdispatch|'
+    r'gbm|drm|X|xcb|wayland|xkbcommon|pulse|asound|systemd|dbus|expat|bsd|md|brotli|graphite2|'
+    r'pixman|thai|datrie|cap|gcrypt|gpg-error|lzma|zstd|lz4|bz2|sndfile|FLAC|ogg|vorbis|opus|'
+    r'mp3lame|mpg123|apparmor|wrap|asyncns|nsl|Xau|Xdmcp|udev|pulsecommon-[\d.]+)[-.\d_]*\.so|ld-linux')
 PROGRAMS = ('qemu-system-sparc', 'qemu-system-hppa', 'qemu-img')
 SCRIPTS = ('boot-ss20.sh', 'boot-715.sh', 'conbridge.py', 'kbd.py', 'kbd715.py')
 FIRMWARE = ('QEMU,tcx.bin', 'QEMU,cgthree.bin',
@@ -55,6 +64,35 @@ def resolve(name, origin):
                 return cand.resolve()
         sys.exit(f'cannot resolve {name} from {origin}')
     return Path(name).resolve()
+
+
+def ldd(binary):
+    """{soname: path} of the libraries an ELF file loads (ldd)."""
+    out = {}
+    for line in run('ldd', str(binary)).splitlines():
+        m = re.match(r'\s*(\S+) => (/\S+)', line)
+        if m:
+            out[m.group(1)] = Path(m.group(2))
+    return out
+
+
+def bundle_libraries_linux(stage):
+    """Copy the libraries a desktop may lack into lib/; RUNPATH $ORIGIN finds them."""
+    lib = stage / 'lib'
+    lib.mkdir()
+    seen = {}
+    for p in PROGRAMS:
+        for name, src in ldd(stage / 'bin' / p).items():   # ldd lists indirect ones too
+            if not LINUX_SYSTEM.match(name) and name not in seen:
+                seen[name] = src.resolve()
+                shutil.copy2(src, lib / name)
+                (lib / name).chmod(0o755)
+                run('strip', '--strip-debug', str(lib / name))
+    for p in PROGRAMS:
+        run('patchelf', '--set-rpath', '$ORIGIN/../lib', str(stage / 'bin' / p))
+    for f in lib.iterdir():
+        run('patchelf', '--set-rpath', '$ORIGIN', str(f))
+    return seen
 
 
 def bundle_libraries(stage):
@@ -111,6 +149,16 @@ def formula_info(src):
     return name, version, lic
 
 
+def deb_info(src):
+    """Debian package, version and copyright file for a library on Linux."""
+    try:
+        pkg = run('dpkg', '-S', str(src)).split(':')[0]
+        ver = run('dpkg-query', '-W', '-f=${Version}', pkg)
+    except Exception:
+        return None
+    return pkg, ver, Path('/usr/share/doc') / pkg / 'copyright'
+
+
 def licenses(stage, tree, libs):
     d = stage / 'licenses'
     d.mkdir()
@@ -121,6 +169,22 @@ def licenses(stage, tree, libs):
                      (tree / 'roms/seabios-hppa/COPYING.LESSER', 'seabios-hppa-COPYING.LESSER'),
                      (REPO / 'COPYING', 'nextstep-risc-qemu-COPYING')]:
         shutil.copy2(src, d / dst)
+    if LINUX:
+        lines = ['Libraries in lib/, copied from the build system\'s packages '
+                 '(debug symbols stripped, RUNPATH set):', '']
+        for base, src in sorted(libs.items()):
+            di = deb_info(src)
+            if not di:
+                lines.append(f'{base}: {src.name}')
+                continue
+            pkg, ver, cr = di
+            lines.append(f'{base}: package {pkg} {ver} (licenses/{pkg}-copyright)')
+            if cr.exists() and not (d / f'{pkg}-copyright').exists():
+                shutil.copy2(cr, d / f'{pkg}-copyright')
+        lines += ['', 'Source for these is available from each project, or with apt-get source,',
+                  'at the versions listed.']
+        (d / 'THIRD-PARTY.txt').write_text('\n'.join(lines) + '\n')
+        return
     lines = ['Libraries in lib/, copied unchanged from Homebrew (load paths rewritten):', '']
     done = set()
     for base, src in sorted(libs.items()):
@@ -142,6 +206,13 @@ def licenses(stage, tree, libs):
     (d / 'THIRD-PARTY.txt').write_text('\n'.join(lines) + '\n')
 
 
+def host():
+    if LINUX:
+        osr = platform.freedesktop_os_release()
+        return f'{osr.get("PRETTY_NAME", "Linux")} {platform.machine()}, glibc {platform.libc_ver()[1]}'
+    return f'macOS {platform.mac_ver()[0]} {platform.machine()}'
+
+
 def build_info(stage, tree, name):
     commit = run('git', '-C', str(REPO), 'rev-parse', 'HEAD').strip()
     dirty = run('git', '-C', str(REPO), 'status', '--porcelain', '--', 'patches').strip()
@@ -154,7 +225,7 @@ def build_info(stage, tree, name):
 nextstep-risc-qemu commit: {commit}{' (patches modified!)' if dirty else ''}
 QEMU: 11.1.4 (https://download.qemu.org/qemu-11.1.4.tar.xz) with every patch in patches/
 Configured with: {args}
-Host: macOS {platform.mac_ver()[0]} {platform.machine()}
+Host: {host()}
 Firmware: share/qemu/hppa-firmware-nextstep.img = {fwver}
           share/qemu/openbios-sparc32-nextstep.elf = QEMU's roms/openbios with patches/openbios
 ''')
@@ -162,7 +233,9 @@ Firmware: share/qemu/hppa-firmware-nextstep.img = {fwver}
 
 def scrub_check(stage):
     """Refuse to package if a local path or the build machine's user name is inside."""
-    bad = [str(Path.home()), '/Volumes/', os.environ.get('USER', '@@none@@')]
+    bad = [str(Path.home()), '/Volumes/']
+    if not os.environ.get('GITHUB_ACTIONS'):    # there the user is "runner": not personal
+        bad.append(os.environ.get('USER', '@@none@@'))
     found = []
     for f in stage.rglob('*'):
         if f.is_file():
@@ -182,7 +255,8 @@ def main():
     a = ap.parse_args()
     tree = a.tree.resolve()
     short = run('git', '-C', str(REPO), 'rev-parse', '--short=7', 'HEAD').strip()
-    name = a.name or f'nextstep-risc-qemu-11.1.4-{short}-macos-{platform.machine()}'
+    osname = 'linux' if LINUX else 'macos'
+    name = a.name or f'nextstep-risc-qemu-11.1.4-{short}-{osname}-{platform.machine()}'
     a.out.mkdir(parents=True, exist_ok=True)
     stage = a.out.resolve() / name
     if stage.exists():
@@ -192,8 +266,8 @@ def main():
     for p in PROGRAMS:
         shutil.copy2(tree / 'build' / p, stage / 'bin' / p)
         # debug symbols, including the debug map's paths to the build's object files
-        run('strip', '-S', str(stage / 'bin' / p))
-    libs = bundle_libraries(stage)
+        run('strip', '--strip-debug' if LINUX else '-S', str(stage / 'bin' / p))
+    libs = bundle_libraries_linux(stage) if LINUX else bundle_libraries(stage)
     for f in FIRMWARE:
         shutil.copy2(tree / 'pc-bios' / f, stage / 'share/qemu' / f)
     shutil.copytree(tree / 'pc-bios/keymaps', stage / 'share/qemu/keymaps')
