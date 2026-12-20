@@ -45,8 +45,9 @@ cross compilers and `toke` from fcode-utils on the `PATH`.
    rewrites their load paths, signs everything ad hoc and refuses to package
    if a local path or the user name is inside. The smoke test unpacks the
    archive and starts the HP 715, SS-20 and SS-5 firmware from it.
-6. Boot real guests with the download's own `scripts/` (NEXTSTEP with `-v`
-   on the HP 715 and the SS-20, plus anything the release changes).
+6. Boot real guests from the download: `python3 scripts/regress.py
+   my-tests.json --qemu dist/nextstep-risc-qemu-*-macos-arm64/bin` (see
+   [regress.md](regress.md)).
 7. Pack the patched source tree (without `build/` and firmware build output)
    as `nextstep-risc-qemu-11.1.4-COMMIT-source.tar.xz`, and publish both
    archives and the `.sha256` file as a GitHub release.

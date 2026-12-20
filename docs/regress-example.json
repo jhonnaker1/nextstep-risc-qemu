@@ -1,0 +1,519 @@
+{
+ "qemu": "/path/to/qemu-11.1.4/build",
+ "jobs": 4,
+ "results": "regress-results",
+ "env": {
+  "ISO": "/path/to/NextSTEP_3.3_RISC_User.iso"
+ },
+ "tests": [
+  {
+   "name": "hp715-nextstep",
+   "script": "boot-715.sh",
+   "env": {
+    "DISK": "/path/to/ns33-hppa.img",
+    "FW": "/path/to/hppa-firmware.img"
+   },
+   "steps": [
+    {
+     "wait": "^boot:",
+     "timeout": 240
+    },
+    {
+     "type": "-v\r"
+    },
+    {
+     "wait": "Password",
+     "timeout": 400
+    }
+   ],
+   "args": [
+    "disk",
+    "-display",
+    "none"
+   ]
+  },
+  {
+   "name": "ss20-nextstep",
+   "script": "boot-ss20.sh",
+   "env": {
+    "DISK": "/path/to/ns33-sparc.img",
+    "ROM": "/path/to/ss20_v2.25_rom",
+    "NVRAM": "nv.bin",
+    "VGA": "tcx",
+    "GFX": "1024x768x24"
+   },
+   "steps": [
+    {
+     "wait": "^boot:",
+     "timeout": 240
+    },
+    {
+     "type": "-v\r"
+    },
+    {
+     "wait": "Password",
+     "timeout": 600
+    }
+   ],
+   "files": {
+    "nv.bin": "/path/to/ss20-nvram.bin"
+   }
+  },
+  {
+   "name": "ss20-nextstep-openbios",
+   "script": "boot-ss20.sh",
+   "env": {
+    "DISK": "/path/to/ns33-sparc.img",
+    "OPENBIOS": "/path/to/openbios-builtin.elf",
+    "NVRAM": "nv.bin",
+    "VGA": "tcx",
+    "GFX": "1024x768x24"
+   },
+   "steps": [
+    {
+     "wait": "^boot:",
+     "timeout": 240
+    },
+    {
+     "type": "-v\r"
+    },
+    {
+     "wait": "Password",
+     "timeout": 600
+    }
+   ],
+   "files": {
+    "nv.bin": "/path/to/ss20-nvram.bin"
+   }
+  },
+  {
+   "name": "ss20-openstep",
+   "script": "boot-ss20.sh",
+   "env": {
+    "DISK": "/path/to/disks/openstep42-sparc.img",
+    "ROM": "/path/to/ss20_v2.25_rom",
+    "NVRAM": "nv.bin",
+    "VGA": "tcx",
+    "GFX": "1024x768x24"
+   },
+   "steps": [
+    {
+     "wait": "^boot:",
+     "timeout": 240
+    },
+    {
+     "type": "-v\r"
+    },
+    {
+     "wait": "Password",
+     "timeout": 600
+    }
+   ],
+   "files": {
+    "nv.bin": "/path/to/ss20-nvram-os42.bin"
+   }
+  },
+  {
+   "name": "ss10-nextstep",
+   "script": "boot-ss20.sh",
+   "env": {
+    "DISK": "/path/to/ns33-sparc.img",
+    "MACH": "SS-10",
+    "ROM": "/path/to/ss10_v2.25.rom",
+    "NVRAM": "nv.bin",
+    "VGA": "tcx",
+    "GFX": "1024x768x24"
+   },
+   "steps": [
+    {
+     "wait": [
+      "^ok\\b",
+      "for more information$"
+     ],
+     "timeout": 180
+    },
+    {
+     "type": "boot disk\r"
+    },
+    {
+     "wait": "^boot:",
+     "timeout": 240
+    },
+    {
+     "type": "-v\r"
+    },
+    {
+     "wait": "Password",
+     "timeout": 600
+    }
+   ],
+   "files": {
+    "nv.bin": "/path/to/ss10-nvram-okprompt.bin"
+   }
+  },
+  {
+   "name": "ss5-nextstep",
+   "script": "boot-ss20.sh",
+   "env": {
+    "DISK": "/path/to/ns33-sparc.img",
+    "MACH": "SS-5",
+    "MEM": "256",
+    "ROM": "/path/to/ss5.bin",
+    "NVRAM": "nv.bin",
+    "VGA": "tcx",
+    "GFX": "1024x768x24"
+   },
+   "steps": [
+    {
+     "wait": [
+      "^ok\\b",
+      "for more information$"
+     ],
+     "timeout": 180
+    },
+    {
+     "type": "boot disk\r"
+    },
+    {
+     "wait": "^boot:",
+     "timeout": 240
+    },
+    {
+     "type": "-v\r"
+    },
+    {
+     "wait": "Password",
+     "timeout": 600
+    }
+   ],
+   "files": {
+    "nv.bin": "/path/to/ss5-nvram-okprompt.bin"
+   }
+  },
+  {
+   "name": "ss4-nextstep",
+   "script": "boot-ss20.sh",
+   "env": {
+    "DISK": "/path/to/ns33-sparc.img",
+    "MACH": "SS-4",
+    "MEM": "128",
+    "ROM": "/path/to/ss4.bin",
+    "NVRAM": "nv.bin",
+    "VGA": "tcx",
+    "GFX": "1024x768x24"
+   },
+   "steps": [
+    {
+     "wait": [
+      "^ok\\b",
+      "for more information$"
+     ],
+     "timeout": 180
+    },
+    {
+     "type": "boot disk\r"
+    },
+    {
+     "wait": "^boot:",
+     "timeout": 240
+    },
+    {
+     "type": "-v\r"
+    },
+    {
+     "wait": "Password",
+     "timeout": 600
+    }
+   ],
+   "files": {
+    "nv.bin": "/path/to/ss4-nvram-okprompt.bin"
+   }
+  },
+  {
+   "name": "ss20-sunos414",
+   "env": {
+    "DISK": "/path/to/sunos414.qcow2",
+    "DISKFMT": "qcow2",
+    "NVRAM": "nv.bin",
+    "QEMU_ESP_IRQ_DELAY_US": "0",
+    "ROM": "/path/to/ss20_v2.25_rom",
+    "VGA": "cg3"
+   },
+   "files": {
+    "nv.bin": "/path/to/ss20-nvram.bin"
+   },
+   "steps": [
+    {
+     "wait": "login:",
+     "timeout": 900
+    }
+   ],
+   "fail": [
+    "panic\\b"
+   ]
+  },
+  {
+   "name": "ss20-solaris21",
+   "env": {
+    "DISK": "/path/to/solaris21.qcow2",
+    "DISKFMT": "qcow2",
+    "NVRAM": "nv.bin",
+    "QEMU_ESP_IRQ_DELAY_US": "0",
+    "ROM": "/path/to/ss20_v2.25_rom",
+    "VGA": "cg3"
+   },
+   "files": {
+    "nv.bin": "/path/to/nvram/nv-sol21.bin"
+   },
+   "steps": [
+    {
+     "wait": "console login",
+     "timeout": 900
+    }
+   ],
+   "fail": [
+    "panic\\b"
+   ],
+   "args": [
+    "-cpu",
+    "TI SuperSparc 51"
+   ]
+  },
+  {
+   "name": "ss20-solaris22",
+   "env": {
+    "DISK": "/path/to/solaris22.qcow2",
+    "DISKFMT": "qcow2",
+    "NVRAM": "nv.bin",
+    "QEMU_ESP_IRQ_DELAY_US": "0",
+    "ROM": "/path/to/ss20_v2.25_rom",
+    "VGA": "cg3"
+   },
+   "files": {
+    "nv.bin": "/path/to/nvram/nv-sol22.bin"
+   },
+   "steps": [
+    {
+     "wait": "console login",
+     "timeout": 900
+    }
+   ],
+   "fail": [
+    "panic\\b"
+   ],
+   "args": [
+    "-cpu",
+    "TI SuperSparc 51"
+   ]
+  },
+  {
+   "name": "ss5-solaris24",
+   "env": {
+    "DISK": "/path/to/solaris24.qcow2",
+    "DISKFMT": "qcow2",
+    "NVRAM": "nv.bin",
+    "QEMU_ESP_IRQ_DELAY_US": "0",
+    "MACH": "SS-5",
+    "MEM": "256",
+    "ROM": "/path/to/ss5.bin",
+    "DISKUNIT": "0",
+    "VGA": "tcx"
+   },
+   "files": {
+    "nv.bin": "/path/to/ss5-nvram.bin"
+   },
+   "steps": [
+    {
+     "wait": [
+      "^ok\\b",
+      "for more information$"
+     ],
+     "timeout": 180
+    },
+    {
+     "type": "boot disk0\r"
+    },
+    {
+     "wait": "console login",
+     "timeout": 900
+    }
+   ],
+   "fail": [
+    "panic\\b"
+   ]
+  },
+  {
+   "name": "ss20-solaris251",
+   "env": {
+    "DISK": "/path/to/solaris251.qcow2",
+    "DISKFMT": "qcow2",
+    "NVRAM": "nv.bin",
+    "QEMU_ESP_IRQ_DELAY_US": "0",
+    "ROM": "/path/to/ss20_v2.25_rom",
+    "DISKUNIT": "0",
+    "VGA": "tcx"
+   },
+   "files": {
+    "nv.bin": "/path/to/ss20-nvram.bin"
+   },
+   "steps": [
+    {
+     "wait": [
+      "^ok\\b",
+      "for more information$"
+     ],
+     "timeout": 180
+    },
+    {
+     "type": "boot disk0\r"
+    },
+    {
+     "wait": [
+      "console login",
+      "user name"
+     ],
+     "timeout": 900
+    }
+   ],
+   "fail": [
+    "panic\\b"
+   ]
+  },
+  {
+   "name": "ss20-solaris26",
+   "env": {
+    "DISK": "/path/to/solaris26.qcow2",
+    "DISKFMT": "qcow2",
+    "NVRAM": "nv.bin",
+    "QEMU_ESP_IRQ_DELAY_US": "0",
+    "ROM": "/path/to/ss20_v2.25_rom",
+    "DISKUNIT": "0",
+    "VGA": "tcx"
+   },
+   "files": {
+    "nv.bin": "/path/to/ss20-nvram.bin"
+   },
+   "steps": [
+    {
+     "wait": [
+      "^ok\\b",
+      "for more information$"
+     ],
+     "timeout": 180
+    },
+    {
+     "type": "boot disk0\r"
+    },
+    {
+     "wait": [
+      "console login",
+      "user name"
+     ],
+     "timeout": 900
+    }
+   ],
+   "fail": [
+    "panic\\b"
+   ]
+  },
+  {
+   "name": "ss20-solaris7-openbios",
+   "env": {
+    "DISK": "/path/to/solaris7.qcow2",
+    "DISKFMT": "qcow2",
+    "QEMU_ESP_IRQ_DELAY_US": "0",
+    "DISKUNIT": "0",
+    "VGA": "tcx",
+    "OPENBIOS": "/path/to/openbios-builtin.elf",
+    "OPENBIOS_BOOT": "/iommu/sbus/espdma/esp/sd@0,0"
+   },
+   "steps": [
+    {
+     "wait": [
+      "console login",
+      "user name"
+     ],
+     "timeout": 900
+    }
+   ],
+   "fail": [
+    "panic\\b"
+   ],
+   "note": "Kernel lies past 2 GB on this disk: Sun OBP 2.x cannot read it (\"cannot open kernel/unix\"); OpenBIOS can."
+  },
+  {
+   "name": "ss20-solaris8",
+   "env": {
+    "DISK": "/path/to/solaris8.qcow2",
+    "DISKFMT": "qcow2",
+    "NVRAM": "nv.bin",
+    "QEMU_ESP_IRQ_DELAY_US": "0",
+    "ROM": "/path/to/ss20_v2.25_rom",
+    "DISKUNIT": "0",
+    "VGA": "tcx"
+   },
+   "files": {
+    "nv.bin": "/path/to/ss20-nvram.bin"
+   },
+   "steps": [
+    {
+     "wait": [
+      "^ok\\b",
+      "for more information$"
+     ],
+     "timeout": 180
+    },
+    {
+     "type": "boot disk0\r"
+    },
+    {
+     "wait": [
+      "console login",
+      "user name"
+     ],
+     "timeout": 900
+    }
+   ],
+   "fail": [
+    "panic\\b"
+   ]
+  },
+  {
+   "name": "ss20-solaris9",
+   "env": {
+    "DISK": "/path/to/solaris9.qcow2",
+    "DISKFMT": "qcow2",
+    "NVRAM": "nv.bin",
+    "QEMU_ESP_IRQ_DELAY_US": "0",
+    "ROM": "/path/to/ss20_v2.25_rom",
+    "DISKUNIT": "0",
+    "VGA": "tcx"
+   },
+   "files": {
+    "nv.bin": "/path/to/ss20-nvram.bin"
+   },
+   "steps": [
+    {
+     "wait": [
+      "^ok\\b",
+      "for more information$"
+     ],
+     "timeout": 180
+    },
+    {
+     "type": "boot disk0\r"
+    },
+    {
+     "wait": [
+      "console login",
+      "user name"
+     ],
+     "timeout": 900
+    }
+   ],
+   "fail": [
+    "panic\\b"
+   ]
+  }
+ ]
+}

@@ -143,6 +143,12 @@ make
 # result: obj-sparc32/openbios-builtin.elf
 ```
 
+## Testing
+
+[docs/regress.md](docs/regress.md): `scripts/regress.py` boots your own
+disks hidden (with `-snapshot`), types `-v` at `boot:` and checks the
+screen and serial console for the login panel or prompt, on every machine.
+
 ## Running
 
 You need your own copies of:
@@ -235,7 +241,11 @@ Tips:
   `OPENBIOS_BOOT=/iommu/sbus/espdma/esp/sd@0,0`; add `-snapshot` to leave
   the image unchanged. At target 3 the kernel loads, then hangs looking for
   its root disk. Solaris 2.5.1 printed a few "processor level 12 onboard
-  interrupt not serviced" warnings at login; Solaris kept running.
+  interrupt not serviced" warnings at login; Solaris kept running. Sun's ROM boots
+  them too (`DISKUNIT=0`, `boot disk0` at `ok`), as long as the kernel lies
+  in the first 2 GB of the disk: OBP 2.x can't read further, and a Solaris 7
+  disk with a 5.4 GB root slice stops with "boot: cannot open kernel/unix"
+  (as it would on a real SS-20). OpenBIOS has no such limit.
 - **Solaris 2.1 and 2.2 on the same SS-20:** both install from CD and run
   OpenWindows with Sun's ROM and patches 21-23. They have no TCX driver, so
   use the cgthree (`VGA=cg3`, which QEMU shows at 1024 × 768), and
