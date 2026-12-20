@@ -21,6 +21,11 @@ EXE = '.exe' if WINDOWS else ''
 ENV = dict(os.environ, PATH=os.pathsep.join([os.environ.get('SystemRoot', r'C:\Windows') + r'\System32',
                                              os.environ.get('SystemRoot', r'C:\Windows')])) \
     if WINDOWS else None
+if WINDOWS:
+    # No "DLL not found" or crash dialogs: on a machine with no one to click them they
+    # wait forever. Children inherit this, and a missing DLL then fails at once.
+    import ctypes
+    ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)
 
 SYSTEM = ('/System/', '/usr/lib/', '@executable_path/../lib/', '@loader_path/')
 
@@ -94,9 +99,13 @@ def main():
         check_libraries(root)
         for p in ('qemu-img', 'qemu-system-sparc', 'qemu-system-hppa'):
             print(f'...  {p} --version', flush=True)
-            v = subprocess.run([str(root / 'bin' / (p + EXE)), '--version'], check=True,
+            r = subprocess.run([str(root / 'bin' / (p + EXE)), '--version'],
                                capture_output=True, text=True, env=ENV, stdin=subprocess.DEVNULL,
-                               timeout=60).stdout.splitlines()[0]
+                               timeout=60)
+            if r.returncode:
+                sys.exit(f'FAIL {p} --version: exit status {r.returncode:#x} '
+                         f'({r.returncode & 0xffffffff:#x}); output: {r.stdout}{r.stderr}')
+            v = r.stdout.splitlines()[0]
             print(f'ok   {p}: {v}')
         fw = root / ('bin/share' if WINDOWS else 'share/qemu')
         if b'-nextstep-risc-qemu' not in (fw / 'hppa-firmware-nextstep.img').read_bytes():
