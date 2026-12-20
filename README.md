@@ -151,7 +151,8 @@ make
   checks of eight patches, no guest needed, each failing on unpatched QEMU.
   GitHub Actions runs them with QEMU's own SPARC and HPPA tests on every
   change; locally: `make check-qtest-sparc check-qtest-hppa` (QEMU's SPARC
-  tests need the patched OpenBIOS as `build/pc-bios/openbios-sparc32`, see
+  tests need the patched OpenBIOS in place of
+  `build/qemu-bundle/usr/local/share/qemu/openbios-sparc32`, see
   [docs/release.md](docs/release.md)).
 - [docs/regress.md](docs/regress.md): `scripts/regress.py` boots your own
   disks hidden (with `-snapshot`), types `-v` at `boot:` and checks the

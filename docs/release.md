@@ -48,8 +48,8 @@ cross compilers and `toke` from fcode-utils on the `PATH`.
    unit test:
 
    ```sh
-   rm pc-bios/openbios-sparc32
-   cp ../roms/openbios/obj-sparc32/openbios-builtin.elf pc-bios/openbios-sparc32
+   F=qemu-bundle/usr/local/share/qemu/openbios-sparc32   # a link to ../pc-bios/
+   rm "$F" && cp ../roms/openbios/obj-sparc32/openbios-builtin.elf "$F"
    ./pyvenv/bin/meson test --suite qtest-sparc --suite qtest-hppa
    ./pyvenv/bin/meson test ptimer-test
    ```

@@ -79,8 +79,9 @@ jobs:
         run: |
           # QEMU's SPARC tests start the default OpenBIOS; stock OpenBIOS no longer
           # starts on the patched microSPARC-II machines (patches/openbios/02).
-          rm -f pc-bios/openbios-sparc32
-          cp ../roms/openbios/obj-sparc32/openbios-builtin.elf pc-bios/openbios-sparc32
+          # A build tree finds firmware in qemu-bundle/, as links to the source's pc-bios/.
+          F=qemu-bundle/usr/local/share/qemu/openbios-sparc32
+          rm "$F" && cp ../roms/openbios/obj-sparc32/openbios-builtin.elf "$F"
           ./pyvenv/bin/meson test --print-errorlogs --suite qtest-sparc --suite qtest-hppa
           ./pyvenv/bin/meson test --print-errorlogs ptimer-test
 
