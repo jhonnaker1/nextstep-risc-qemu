@@ -196,7 +196,12 @@ jobs:
         run: |
           curl -fsSLO https://download.qemu.org/qemu-11.1.4.tar.xz
           echo "2ec793f6eb71425797906837e05f7539df2ba580810d5bcfcbb06f2dc9b07458  qemu-11.1.4.tar.xz" | sha256sum -c
-          tar xf qemu-11.1.4.tar.xz
+          # Other machines' firmware and QEMU's CI tooling, unused here, hold symlinks
+          # Windows can't make by copying; the few left become real Windows symlinks.
+          export MSYS=winsymlinks:native
+          tar xf qemu-11.1.4.tar.xz --exclude=qemu-11.1.4/roms/edk2 \
+            --exclude=qemu-11.1.4/roms/skiboot --exclude=qemu-11.1.4/roms/u-boot \
+            --exclude=qemu-11.1.4/roms/u-boot-sam460ex --exclude=qemu-11.1.4/tests/lcitool
 
       - name: Apply the patches (no fuzz)
         working-directory: qemu-11.1.4
