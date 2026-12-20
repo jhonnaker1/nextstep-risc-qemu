@@ -2,18 +2,18 @@
 
 QEMU 11.1.4 with the patches from
 [nextstep-risc-qemu](https://github.com/jhonnaker1/nextstep-risc-qemu), built
-for macOS on Apple silicon (`-macos-arm64`) or Linux on x86-64
-(`-linux-x86_64`). It runs NeXTSTEP 3.3 RISC and OPENSTEP 4.2 on an
+for macOS on Apple silicon (`-macos-arm64`), Linux on x86-64
+(`-linux-x86_64`) or Windows on x86-64 (`-windows-x86_64`, a `.zip`). It runs NeXTSTEP 3.3 RISC and OPENSTEP 4.2 on an
 emulated HP 715 (PA-RISC) and Sun SPARCstation 20, 10, 5 and 4, plus SunOS
 4.1.4 and Solaris 2.1 to 9 on the SPARCstation 20. The repository's README
 has the full notes.
 
 | Folder | Contents |
 | --- | --- |
-| `bin/` | `qemu-system-sparc`, `qemu-system-hppa`, `qemu-img` |
+| `bin/` | `qemu-system-sparc`, `qemu-system-hppa`, `qemu-img`; on Windows also the DLLs and the firmware (what `share/qemu/` holds elsewhere), since QEMU looks for them next to the programs there |
 | `lib/` | macOS: the libraries they need (from Homebrew), so nothing else has to be installed; Linux: the ones a desktop may lack (see below) |
 | `share/qemu/` | firmware: QEMU's own, plus the patched `hppa-firmware-nextstep.img` (HP 715) and OpenBIOS (`openbios-sparc32-nextstep.elf`, also installed as QEMU's default `openbios-sparc32`, since QEMU's stock OpenBIOS doesn't start on the patched SS-5) |
-| `scripts/` | `boot-715.sh` and `boot-ss20.sh`, which use the QEMU and firmware in this download |
+| `scripts/` | `boot-715.sh` and `boot-ss20.sh` (Windows: `boot-715.ps1` and `boot-ss20.ps1`), which use the QEMU and firmware in this download |
 | `licenses/` | licenses of QEMU, the firmware, this project and the bundled libraries |
 
 Not included: NEXTSTEP, OPENSTEP or Solaris media, disk images, and Sun's
@@ -39,6 +39,32 @@ sudo apt install zsh libgtk-3-0 libpulse0    # Debian/Ubuntu, if not there yet
 
 The scripts open a GTK window and use PulseAudio by default; `AUDIO=alsa` or
 `AUDIO=none` changes the sound, and `DISP=` the display.
+
+**Windows:** 64-bit Windows 10 or 11. Unzip it anywhere; nothing needs
+installing. The window uses SDL and the sound DirectSound (`$env:AUDIO =
+'none'` for silence). The PowerShell scripts take the same settings as the
+macOS/Linux ones, as environment variables:
+
+```powershell
+$env:ISO  = 'C:\path\to\NeXTSTEP-3.3-RISC.iso'
+$env:DISK = 'C:\path\to\ns33-hppa.img'
+powershell -ExecutionPolicy Bypass -File scripts\boot-715.ps1 cd     # then: ... disk
+```
+
+```powershell
+$env:ISO  = 'C:\path\to\NeXTSTEP-3.3-RISC.iso'
+$env:DISK = 'C:\path\to\ns33-sparc.img'
+$env:ROM  = 'C:\path\to\ss20_v2.25_rom'     # or leave it out for OpenBIOS
+$env:VGA  = 'tcx'; $env:GFX = '1024x768x24'
+powershell -ExecutionPolicy Bypass -File scripts\boot-ss20.ps1
+```
+
+The QEMU monitor (HP 715) or the SPARC's serial console is in the
+PowerShell window; on the SPARC, Ctrl-A C switches between the console and
+the monitor and Ctrl-A X quits. The macOS/Linux scripts' file bridges
+(`cmd.txt`, `mon.txt`, `kbd.py`) for scripting the guests aren't in the
+Windows version. Windows may warn about an unsigned download the first time
+a program runs.
 
 The scripts change into `scripts/` and keep their logs, NVRAM files and
 default disks there, so give `ISO=`, `DISK=` and `ROM=` as absolute paths.

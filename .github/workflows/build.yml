@@ -1,4 +1,4 @@
-# Linux x86-64 and macOS arm64 builds: QEMU 11.1.4 with every patch, the patched
+# Linux x86-64, macOS arm64 and Windows x86-64 builds: QEMU 11.1.4 with every patch, the patched
 # firmware, the register-level tests and QEMU's own SPARC/HPPA tests, then a
 # release download for each (kept as the run's artifacts; publishing a release
 # stays a manual step). The firmware is built once, on Linux, which has the
@@ -169,4 +169,84 @@ jobs:
           name: nextstep-risc-qemu-macos-arm64
           path: |
             dist/*.tar.gz
+            dist/*.sha256
+
+  windows-x86_64:
+    needs: linux-x86_64
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build packages (MSYS2 UCRT64)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make patch diffutils bison flex git tar xz zip
+          pacboy: >-
+            gcc:p ninja:p pkgconf:p python:p glib2:p pixman:p libslirp:p SDL2:p
+            zstd:p libpng:p libjpeg-turbo:p
+
+      - name: QEMU 11.1.4 source
+        run: |
+          curl -fsSLO https://download.qemu.org/qemu-11.1.4.tar.xz
+          echo "2ec793f6eb71425797906837e05f7539df2ba580810d5bcfcbb06f2dc9b07458  qemu-11.1.4.tar.xz" | sha256sum -c
+          tar xf qemu-11.1.4.tar.xz
+
+      - name: Apply the patches (no fuzz)
+        working-directory: qemu-11.1.4
+        run: |
+          for p in ../patches/common/*.patch ../patches/hppa/*.patch \
+                   ../patches/sparc/*.patch ../patches/openbios/*.patch; do
+            echo "== $p"; patch -p1 --fuzz=0 --no-backup-if-mismatch < "$p"
+          done
+
+      - name: Configure and build QEMU
+        working-directory: qemu-11.1.4
+        run: |
+          T=$(cygpath -m "$PWD"); mkdir build && cd build
+          ../configure --target-list=hppa-softmmu,sparc-softmmu --enable-sdl \
+            --audio-drv-list=dsound,sdl --enable-slirp --disable-docs --disable-werror \
+            --disable-gnutls --disable-nettle --disable-gcrypt --disable-curl --disable-libssh \
+            --disable-capstone --disable-sdl-image --disable-gtk --disable-vte \
+            --disable-libiscsi --disable-libnfs --disable-opengl \
+            --disable-virglrenderer --disable-spice --disable-libusb --disable-usb-redir \
+            --disable-smartcard --disable-lzo --disable-snappy --disable-bzip2 --disable-curses \
+            --disable-rbd --disable-dbus-display --disable-whpx \
+            --extra-cflags="-ffile-prefix-map=$T=qemu-11.1.4"
+          ninja qemu-system-sparc.exe qemu-system-hppa.exe qemu-img.exe
+
+      - name: Firmware from the Linux job
+        uses: actions/download-artifact@v5
+        with:
+          name: firmware
+          path: qemu-11.1.4
+
+      - name: Where QEMU looks for firmware
+        working-directory: qemu-11.1.4/build
+        run: ./qemu-system-sparc.exe -L help
+
+      - name: Tests (ours, QEMU's SPARC and HPPA tests, ptimer)
+        working-directory: qemu-11.1.4/build
+        run: |
+          F=$(find qemu-bundle -name openbios-sparc32 | head -1)
+          rm "$F" && cp ../roms/openbios/obj-sparc32/openbios-builtin.elf "$F"
+          ./pyvenv/bin/meson test --print-errorlogs --suite qtest-sparc --suite qtest-hppa
+          ./pyvenv/bin/meson test --print-errorlogs ptimer-test
+
+      - name: Package and smoke-test the download
+        run: |
+          python3 scripts/package.py --tree qemu-11.1.4 --out dist
+          python3 scripts/smoke-bundle.py dist/nextstep-risc-qemu-*-windows-x86_64.zip
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: nextstep-risc-qemu-windows-x86_64
+          path: |
+            dist/*.zip
             dist/*.sha256

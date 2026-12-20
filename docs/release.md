@@ -3,9 +3,11 @@
 Both downloads are built by GitHub Actions
 ([.github/workflows/build.yml](../.github/workflows/build.yml)) on every
 change to `patches/` or `scripts/`, with the steps below: Linux x86-64 on
-Ubuntu 22.04 and macOS arm64 on macOS 15. The firmware is built once, in the
-Linux job (macOS runners have no HP PA-RISC or SPARC cross compilers), and the
-macOS job uses those same two files. Each archive is one of the run's
+Ubuntu 22.04, macOS arm64 on macOS 15 and Windows x86-64 on Windows Server
+2022 with MSYS2 UCRT64 (SDL window, DirectSound; the download is a `.zip`
+with PowerShell scripts). The firmware is built once, in the Linux job
+(macOS and Windows runners have no HP PA-RISC or SPARC cross compilers),
+and the other jobs use those same two files. Each archive is one of the run's
 artifacts; download them from the run's page and attach them to the release.
 
 To build the macOS download on a Mac instead, you need Homebrew (glib, pixman,

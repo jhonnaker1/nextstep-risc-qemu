@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Smoke-test a release download: smoke-bundle.py ARCHIVE.tar.gz
+"""Smoke-test a release download: smoke-bundle.py ARCHIVE.tar.gz (or, for Windows, ARCHIVE.zip)
 
 Unpacks the archive into a temporary folder and, using only what is inside it:
 - checks that no binary or library loads anything outside the download or the system,
@@ -10,10 +10,17 @@ Unpacks the archive into a temporary folder and, using only what is inside it:
   finds share/qemu by itself).
 No guest media or Sun PROMs are needed.
 """
-import re, subprocess, sys, tarfile, tempfile, time
+import os, re, subprocess, sys, tarfile, tempfile, time, zipfile
 from pathlib import Path
 
 LINUX = sys.platform.startswith('linux')
+WINDOWS = sys.platform == 'win32'
+EXE = '.exe' if WINDOWS else ''
+# Windows: run with only Windows' own folders on PATH, so a DLL missing from the download
+# fails to load instead of being found in the build environment.
+ENV = dict(os.environ, PATH=os.pathsep.join([os.environ.get('SystemRoot', r'C:\Windows') + r'\System32',
+                                             os.environ.get('SystemRoot', r'C:\Windows')])) \
+    if WINDOWS else None
 
 SYSTEM = ('/System/', '/usr/lib/', '@executable_path/../lib/', '@loader_path/')
 
@@ -32,6 +39,10 @@ def check_libraries_linux(root):
 
 
 def check_libraries(root):
+    if WINDOWS:
+        n = len(list((root / 'bin').glob('*.dll')))
+        print(f'ok   libraries: {n} DLLs in bin/; the programs run below with only Windows on PATH')
+        return
     if LINUX:
         return check_libraries_linux(root)
     for f in sorted((root / 'bin').iterdir()) + sorted((root / 'lib').iterdir()):
@@ -46,9 +57,9 @@ def check_libraries(root):
 def boot(root, name, program, args, banner, seconds=60):
     with tempfile.TemporaryDirectory() as t:
         log = Path(t) / 'serial.log'
-        cmd = [str(root / 'bin' / program), *args, '-display', 'none', '-monitor', 'none',
+        cmd = [str(root / 'bin' / (program + EXE)), *args, '-display', 'none', '-monitor', 'none',
                '-nic', 'none', '-serial', f'file:{log}', '-nodefaults']
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ENV)
         try:
             end = time.time() + seconds
             while time.time() < end:
@@ -69,15 +80,19 @@ def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     with tempfile.TemporaryDirectory() as t:
-        with tarfile.open(sys.argv[1]) as tf:
-            tf.extractall(t, filter='data')
+        if sys.argv[1].endswith('.zip'):
+            with zipfile.ZipFile(sys.argv[1]) as z:
+                z.extractall(t)
+        else:
+            with tarfile.open(sys.argv[1]) as tf:
+                tf.extractall(t, filter='data')
         root = next(Path(t).iterdir())
         check_libraries(root)
         for p in ('qemu-img', 'qemu-system-sparc', 'qemu-system-hppa'):
-            v = subprocess.run([str(root / 'bin' / p), '--version'], check=True,
-                               capture_output=True, text=True).stdout.splitlines()[0]
+            v = subprocess.run([str(root / 'bin' / (p + EXE)), '--version'], check=True,
+                               capture_output=True, text=True, env=ENV).stdout.splitlines()[0]
             print(f'ok   {p}: {v}')
-        fw = root / 'share/qemu'
+        fw = root / ('bin' if WINDOWS else 'share/qemu')
         if b'-nextstep-risc-qemu' not in (fw / 'hppa-firmware-nextstep.img').read_bytes():
             sys.exit('FAIL hppa-firmware-nextstep.img is not the patched build')
         boot(root, 'HP 715, patched SeaBIOS-hppa', 'qemu-system-hppa',
@@ -86,7 +101,7 @@ def main():
         boot(root, 'SS-20, patched OpenBIOS', 'qemu-system-sparc',
              ['-M', 'SS-20', '-m', '256', '-bios', str(fw / 'openbios-sparc32-nextstep.elf')],
              'Welcome to OpenBIOS')
-        boot(root, 'SS-5, QEMU OpenBIOS from share/qemu', 'qemu-system-sparc',
+        boot(root, 'SS-5, default OpenBIOS found without -L', 'qemu-system-sparc',
              ['-M', 'SS-5', '-m', '64'], 'Welcome to OpenBIOS')
     print('all passed')
 

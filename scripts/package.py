@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package a release download (macOS or Linux) from a built, patched QEMU 11.1.4 tree.
+"""Package a release download (macOS, Linux or Windows) from a built, patched QEMU 11.1.4 tree.
 
 Usage: package.py --tree QEMU_TREE [--out DIR] [--name NAME]
 
@@ -10,12 +10,17 @@ QEMU_TREE is qemu-11.1.4 with every patch in patches/ applied, built in QEMU_TRE
 See docs/release.md. The download gets bin/, lib/ (the non-system libraries, rewritten to
 load from the download; on macOS also ad-hoc signed), share/qemu/ (firmware), scripts/, licenses/,
 README.md and BUILD-INFO.txt, and is written as NAME.tar.gz with a .sha256 file.
+On Windows (MSYS2 UCRT64) everything QEMU loads goes in bin/ instead, next to the programs:
+the DLLs, which Windows looks for there, and the firmware and keymaps, which QEMU looks for
+there; the download is NAME.zip, with PowerShell launch scripts.
 """
-import argparse, hashlib, json, os, platform, re, shutil, subprocess, sys, tarfile
+import argparse, hashlib, json, os, platform, re, shutil, subprocess, sys, tarfile, zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 LINUX = sys.platform.startswith('linux')
+WINDOWS = sys.platform == 'win32'
+EXE = '.exe' if WINDOWS else ''
 SYSTEM = ('/System/', '/usr/lib/')
 # Linux: libraries every desktop has, tied to its graphics, sound and C library; these stay
 # the system's (glib, too: GTK on the system loads its own). Everything else is bundled.
@@ -33,7 +38,8 @@ LINUX_SYSTEM_FAMILY = re.compile(r'lib(glib|gio|gobject|gmodule|gtk|gdk|pango|ca
 def linux_system(name):
     return bool(LINUX_SYSTEM.match(name) or LINUX_SYSTEM_FAMILY.match(name))
 PROGRAMS = ('qemu-system-sparc', 'qemu-system-hppa', 'qemu-img')
-SCRIPTS = ('boot-ss20.sh', 'boot-715.sh', 'conbridge.py', 'kbd.py', 'kbd715.py')
+SCRIPTS = (('boot-ss20.ps1', 'boot-715.ps1') if WINDOWS else
+           ('boot-ss20.sh', 'boot-715.sh', 'conbridge.py', 'kbd.py', 'kbd715.py'))
 FIRMWARE = ('QEMU,tcx.bin', 'QEMU,cgthree.bin',
             'hppa-firmware.img', 'hppa-firmware64.img')
 
@@ -117,6 +123,26 @@ def bundle_libraries_linux(stage):
     return seen
 
 
+def bundle_libraries_windows(stage):
+    """Copy the DLLs the programs need from the MSYS2 environment into bin/, where Windows
+    finds them first; Windows' own DLLs (not in the environment) stay the system's."""
+    envbin = Path(sys.prefix) / 'bin'          # e.g. C:/msys64/ucrt64/bin
+    seen = {}
+    todo = [stage / 'bin' / (p + EXE) for p in PROGRAMS]
+    while todo:
+        f = todo.pop()
+        for name in re.findall(r'DLL Name: (\S+)', run('objdump', '-p', str(f))):
+            src = envbin / name
+            if name.lower() in seen or not src.exists():
+                continue
+            seen[name.lower()] = src
+            shutil.copy2(src, stage / 'bin' / name)
+            run('strip', '--strip-debug', str(stage / 'bin' / name))
+            todo.append(stage / 'bin' / name)
+    print('bundled:', ' '.join(sorted(p.name for p in seen.values())) or '(none)')
+    return {p.name: p for p in seen.values()}
+
+
 def bundle_libraries(stage):
     """Copy every non-system library into lib/ and point all load commands at the copies."""
     lib = stage / 'lib'
@@ -171,6 +197,17 @@ def formula_info(src):
     return name, version, lic
 
 
+def msys2_info(src):
+    """MSYS2 package, version and license for a DLL from the environment."""
+    try:
+        pkg = run('pacman', '-Qqo', str(src)).strip()
+        info = run('pacman', '-Qi', pkg)
+    except Exception:
+        return None
+    field = lambda k: (re.search(rf'^{k}\s*:\s*(.*)$', info, re.M) or [None, '?'])[1].strip()
+    return pkg, field('Version'), field('Licenses')
+
+
 def deb_info(src):
     """Debian package, version and copyright file for a library on Linux."""
     try:
@@ -191,6 +228,29 @@ def licenses(stage, tree, libs):
                      (tree / 'roms/seabios-hppa/COPYING.LESSER', 'seabios-hppa-COPYING.LESSER'),
                      (REPO / 'COPYING', 'nextstep-risc-qemu-COPYING')]:
         shutil.copy2(src, d / dst)
+    if WINDOWS:
+        lines = ['DLLs in bin/, copied from MSYS2 UCRT64 packages (debug symbols stripped):', '']
+        sharelic = Path(sys.prefix) / 'share/licenses'
+        done = set()
+        for base, src in sorted(libs.items()):
+            mi = msys2_info(src)
+            if not mi:
+                lines.append(f'{base}: not from an MSYS2 package')
+                continue
+            pkg, ver, lic = mi
+            lines.append(f'{base}: MSYS2 {pkg} {ver}, license {lic}')
+            short = pkg.replace('mingw-w64-ucrt-x86_64-', '')
+            if short in done:
+                continue
+            done.add(short)
+            if (sharelic / short).is_dir():
+                for f in sorted((sharelic / short).iterdir()):
+                    if f.is_file():
+                        shutil.copy2(f, d / f'{short}-{f.name}')
+        lines += ['', 'Source for these is available from each project, or from MSYS2',
+                  '(https://github.com/msys2/MINGW-packages), at the versions listed.']
+        (d / 'THIRD-PARTY.txt').write_text('\n'.join(lines) + '\n')
+        return
     if LINUX:
         lines = ['Libraries in lib/, copied from the build system\'s packages '
                  '(debug symbols stripped, RUNPATH set):', '']
@@ -229,6 +289,8 @@ def licenses(stage, tree, libs):
 
 
 def host():
+    if WINDOWS:
+        return f'Windows {platform.release()} {platform.version()} {platform.machine()}, MSYS2 UCRT64'
     if LINUX:
         osr = platform.freedesktop_os_release()
         return f'{osr.get("PRETTY_NAME", "Linux")} {platform.machine()}, glibc {platform.libc_ver()[1]}'
@@ -240,7 +302,8 @@ def build_info(stage, tree, name):
     dirty = run('git', '-C', str(REPO), 'status', '--porcelain', '--', 'patches').strip()
     cfg = (tree / 'build/config.log').read_text(errors='replace')
     m = re.search(r"# Configured with: (.*)", cfg)
-    args = m.group(1).replace(str(tree), 'qemu-11.1.4') if m else 'unknown'
+    args = m.group(1).replace(str(tree), 'qemu-11.1.4').replace(tree.as_posix(), 'qemu-11.1.4') \
+        if m else 'unknown'
     fw = run('strings', '-n', '8', str(tree / 'build/hppa-firmware-nextstep.img'))
     fwver = next((l for l in fw.splitlines() if l.startswith('seabios-hppa-')), 'unknown')
     (stage / 'BUILD-INFO.txt').write_text(f'''{name}
@@ -255,7 +318,7 @@ Firmware: share/qemu/hppa-firmware-nextstep.img = {fwver}
 
 def scrub_check(stage):
     """Refuse to package if a local path or the build machine's user name is inside."""
-    bad = [str(Path.home()), '/Volumes/']
+    bad = [str(Path.home()), Path.home().as_posix(), '/Volumes/']
     if not os.environ.get('GITHUB_ACTIONS'):    # there the user is "runner": not personal
         bad.append(os.environ.get('USER', '@@none@@'))
     found = []
@@ -277,40 +340,50 @@ def main():
     a = ap.parse_args()
     tree = a.tree.resolve()
     short = run('git', '-C', str(REPO), 'rev-parse', '--short=7', 'HEAD').strip()
-    osname = 'linux' if LINUX else 'macos'
-    name = a.name or f'nextstep-risc-qemu-11.1.4-{short}-{osname}-{platform.machine()}'
+    osname = 'windows' if WINDOWS else 'linux' if LINUX else 'macos'
+    arch = {'AMD64': 'x86_64'}.get(platform.machine(), platform.machine())
+    name = a.name or f'nextstep-risc-qemu-11.1.4-{short}-{osname}-{arch}'
     a.out.mkdir(parents=True, exist_ok=True)
     stage = a.out.resolve() / name
     if stage.exists():
         shutil.rmtree(stage)
-    for sub in ('bin', 'share/qemu', 'scripts'):
+    fwdir = stage / ('bin' if WINDOWS else 'share/qemu')
+    for sub in ('bin', 'scripts'):
         (stage / sub).mkdir(parents=True)
+    fwdir.mkdir(parents=True, exist_ok=True)
     for p in PROGRAMS:
-        shutil.copy2(tree / 'build' / p, stage / 'bin' / p)
+        shutil.copy2(tree / 'build' / (p + EXE), stage / 'bin' / (p + EXE))
         # debug symbols, including the debug map's paths to the build's object files
-        run('strip', '--strip-debug' if LINUX else '-S', str(stage / 'bin' / p))
-    libs = bundle_libraries_linux(stage) if LINUX else bundle_libraries(stage)
+        run('strip', '-S' if not (LINUX or WINDOWS) else '--strip-debug', str(stage / 'bin' / (p + EXE)))
+    libs = (bundle_libraries_windows(stage) if WINDOWS else
+            bundle_libraries_linux(stage) if LINUX else bundle_libraries(stage))
     for f in FIRMWARE:
-        shutil.copy2(tree / 'pc-bios' / f, stage / 'share/qemu' / f)
-    shutil.copytree(tree / 'pc-bios/keymaps', stage / 'share/qemu/keymaps')
-    shutil.copy2(tree / 'build/hppa-firmware-nextstep.img', stage / 'share/qemu/hppa-firmware-nextstep.img')
+        shutil.copy2(tree / 'pc-bios' / f, fwdir / f)
+    shutil.copytree(tree / 'pc-bios/keymaps', fwdir / 'keymaps')
+    shutil.copy2(tree / 'build/hppa-firmware-nextstep.img', fwdir / 'hppa-firmware-nextstep.img')
     # The patched OpenBIOS is also QEMU's default here: stock OpenBIOS can't read the
     # configuration device on the patched SS-5 (patch sparc/13); see patches/openbios/02.
     for n in ('openbios-sparc32-nextstep.elf', 'openbios-sparc32'):
-        shutil.copy2(tree / 'roms/openbios/obj-sparc32/openbios-builtin.elf', stage / 'share/qemu' / n)
+        shutil.copy2(tree / 'roms/openbios/obj-sparc32/openbios-builtin.elf', fwdir / n)
     for s in SCRIPTS:
         shutil.copy2(REPO / 'scripts' / s, stage / 'scripts' / s)
     shutil.copy2(REPO / 'docs/bundle.md', stage / 'README.md')
     licenses(stage, tree, libs)
     build_info(stage, tree, name)
     scrub_check(stage)
-    archive = a.out.resolve() / (name + '.tar.gz')
-    def clean(ti):
-        ti.uid = ti.gid = 0
-        ti.uname = ti.gname = ''
-        return ti
-    with tarfile.open(archive, 'w:gz') as t:
-        t.add(stage, arcname=name, filter=clean)
+    if WINDOWS:
+        archive = a.out.resolve() / (name + '.zip')
+        with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+            for f in sorted(stage.rglob('*')):
+                z.write(f, Path(name) / f.relative_to(stage))
+    else:
+        archive = a.out.resolve() / (name + '.tar.gz')
+        def clean(ti):
+            ti.uid = ti.gid = 0
+            ti.uname = ti.gname = ''
+            return ti
+        with tarfile.open(archive, 'w:gz') as t:
+            t.add(stage, arcname=name, filter=clean)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     (archive.parent / (archive.name + '.sha256')).write_text(f'{digest}  {archive.name}\n')
     print(archive, f'{archive.stat().st_size / 1e6:.1f} MB', digest)

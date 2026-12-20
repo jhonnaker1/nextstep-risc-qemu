@@ -113,8 +113,9 @@ then crashes when it starts loading the kernel.
 ## Downloads
 
 [Releases](https://github.com/jhonnaker1/nextstep-risc-qemu/releases) has a
-ready-built download for macOS on Apple silicon, and one for Linux on x86-64
-(both built by GitHub Actions from v1.2 on): QEMU with every patch here,
+ready-built download for macOS on Apple silicon and one for Linux on x86-64;
+from v1.2 on there is also one for Windows on x86-64, and all three are built
+by GitHub Actions. Each has QEMU with every patch here,
 the patched SeaBIOS-hppa and OpenBIOS firmware, the libraries it needs, and
 the launch scripts. See [docs/bundle.md](docs/bundle.md) for using it and
 [docs/release.md](docs/release.md) for how it is made. Guest media and Sun's
