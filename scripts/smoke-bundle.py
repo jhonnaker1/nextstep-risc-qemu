@@ -55,11 +55,13 @@ def check_libraries(root):
 
 
 def boot(root, name, program, args, banner, seconds=60):
-    with tempfile.TemporaryDirectory() as t:
+    print(f'...  {name}: starting', flush=True)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
         log = Path(t) / 'serial.log'
         cmd = [str(root / 'bin' / (program + EXE)), *args, '-display', 'none', '-monitor', 'none',
                '-nic', 'none', '-serial', f'file:{log}', '-nodefaults']
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ENV)
+        out = open(Path(t) / 'qemu.out', 'wb')       # a file: a pipe nobody reads can fill
+        p = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=ENV)
         try:
             end = time.time() + seconds
             while time.time() < end:
@@ -68,12 +70,14 @@ def boot(root, name, program, args, banner, seconds=60):
                     print(f'ok   {name}: "{banner}"')
                     return
                 if done:
-                    sys.exit(f'FAIL {name}: QEMU exited: {p.stdout.read().decode(errors="replace")}')
+                    out.close()
+                    sys.exit(f'FAIL {name}: QEMU exited: {(Path(t) / "qemu.out").read_text(errors="replace")}')
                 time.sleep(0.5)
             sys.exit(f'FAIL {name}: no "{banner}" in {seconds} s; serial: {log.read_bytes()[-300:]!r}')
         finally:
             p.kill()
-            p.wait()
+            p.wait(timeout=30)
+            out.close()
 
 
 def main():
@@ -89,8 +93,10 @@ def main():
         root = next(Path(t).iterdir())
         check_libraries(root)
         for p in ('qemu-img', 'qemu-system-sparc', 'qemu-system-hppa'):
+            print(f'...  {p} --version', flush=True)
             v = subprocess.run([str(root / 'bin' / (p + EXE)), '--version'], check=True,
-                               capture_output=True, text=True, env=ENV).stdout.splitlines()[0]
+                               capture_output=True, text=True, env=ENV, stdin=subprocess.DEVNULL,
+                               timeout=60).stdout.splitlines()[0]
             print(f'ok   {p}: {v}')
         fw = root / ('bin/share' if WINDOWS else 'share/qemu')
         if b'-nextstep-risc-qemu' not in (fw / 'hppa-firmware-nextstep.img').read_bytes():

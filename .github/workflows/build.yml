@@ -244,10 +244,13 @@ jobs:
           ./pyvenv/bin/meson test --print-errorlogs --suite qtest-sparc --suite qtest-hppa
           ./pyvenv/bin/meson test --print-errorlogs ptimer-test
 
-      - name: Package and smoke-test the download
-        run: |
-          python3 scripts/package.py --tree qemu-11.1.4 --out dist
-          python3 scripts/smoke-bundle.py dist/nextstep-risc-qemu-*-windows-x86_64.zip
+      - name: Package the download
+        timeout-minutes: 10
+        run: python3 -u scripts/package.py --tree qemu-11.1.4 --out dist
+
+      - name: Smoke-test the download
+        timeout-minutes: 10
+        run: python3 -u scripts/smoke-bundle.py dist/nextstep-risc-qemu-*-windows-x86_64.zip
 
       - uses: actions/upload-artifact@v5
         with:

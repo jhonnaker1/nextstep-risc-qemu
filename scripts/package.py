@@ -45,7 +45,7 @@ FIRMWARE = ('QEMU,tcx.bin', 'QEMU,cgthree.bin',
 
 
 def run(*cmd):
-    return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
+    return subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=300).stdout
 
 
 def deps(binary):
