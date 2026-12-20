@@ -10,9 +10,9 @@ QEMU_TREE is qemu-11.1.4 with every patch in patches/ applied, built in QEMU_TRE
 See docs/release.md. The download gets bin/, lib/ (the non-system libraries, rewritten to
 load from the download; on macOS also ad-hoc signed), share/qemu/ (firmware), scripts/, licenses/,
 README.md and BUILD-INFO.txt, and is written as NAME.tar.gz with a .sha256 file.
-On Windows (MSYS2 UCRT64) everything QEMU loads goes in bin/ instead, next to the programs:
-the DLLs, which Windows looks for there, and the firmware and keymaps, which QEMU looks for
-there; the download is NAME.zip, with PowerShell launch scripts.
+On Windows (MSYS2 UCRT64) the DLLs go in bin/, next to the programs, where Windows looks for
+them, and the firmware and keymaps in bin/share/, where QEMU looks for them there; the
+download is NAME.zip, with PowerShell launch scripts.
 """
 import argparse, hashlib, json, os, platform, re, shutil, subprocess, sys, tarfile, zipfile
 from pathlib import Path
@@ -347,7 +347,7 @@ def main():
     stage = a.out.resolve() / name
     if stage.exists():
         shutil.rmtree(stage)
-    fwdir = stage / ('bin' if WINDOWS else 'share/qemu')
+    fwdir = stage / ('bin/share' if WINDOWS else 'share/qemu')
     for sub in ('bin', 'scripts'):
         (stage / sub).mkdir(parents=True)
     fwdir.mkdir(parents=True, exist_ok=True)

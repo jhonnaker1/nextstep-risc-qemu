@@ -24,7 +24,7 @@ $rom = Env 'ROM' $null
 if ($rom) {
     $bios = @('-bios', $rom)
 } else {
-    $ob = Env 'OPENBIOS' (Join-Path $bin 'openbios-sparc32-nextstep.elf')
+    $ob = Env 'OPENBIOS' (Join-Path $bin 'share\openbios-sparc32-nextstep.elf')
     $bios = @('-bios', $ob, '-prom-env', 'auto-boot?=true',
               '-prom-env', "boot-command=boot $(Env 'OPENBIOS_BOOT' '/iommu/sbus/espdma/esp/sd@3,0')")
 }

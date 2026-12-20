@@ -10,7 +10,7 @@ has the full notes.
 
 | Folder | Contents |
 | --- | --- |
-| `bin/` | `qemu-system-sparc`, `qemu-system-hppa`, `qemu-img`; on Windows also the DLLs and the firmware (what `share/qemu/` holds elsewhere), since QEMU looks for them next to the programs there |
+| `bin/` | `qemu-system-sparc`, `qemu-system-hppa`, `qemu-img`; on Windows also their DLLs, and in `bin/share/` the firmware (what `share/qemu/` holds elsewhere), where QEMU on Windows looks for it |
 | `lib/` | macOS: the libraries they need (from Homebrew), so nothing else has to be installed; Linux: the ones a desktop may lack (see below) |
 | `share/qemu/` | firmware: QEMU's own, plus the patched `hppa-firmware-nextstep.img` (HP 715) and OpenBIOS (`openbios-sparc32-nextstep.elf`, also installed as QEMU's default `openbios-sparc32`, since QEMU's stock OpenBIOS doesn't start on the patched SS-5) |
 | `scripts/` | `boot-715.sh` and `boot-ss20.sh` (Windows: `boot-715.ps1` and `boot-ss20.ps1`), which use the QEMU and firmware in this download |

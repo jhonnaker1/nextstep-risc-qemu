@@ -18,7 +18,7 @@ $iso = Env 'ISO' $null
 if (-not $iso) { throw 'set ISO to the NEXTSTEP 3.3 RISC CD image' }
 $bin = Join-Path (Split-Path $PSScriptRoot -Parent) 'bin'
 $qemu = Env 'QEMU' (Join-Path $bin 'qemu-system-hppa.exe')
-$fw = Env 'FW' (Join-Path $bin 'hppa-firmware-nextstep.img')
+$fw = Env 'FW' (Join-Path $bin 'share\hppa-firmware-nextstep.img')
 $order = if ($boot -eq 'cd') { 'd' } else { 'c' }
 $qargs = @('-M', '715', '-m', (Env 'MEM' 256),
     '-global', "artist.width=$(Env 'WIDTH' 1024)", '-global', "artist.height=$(Env 'HEIGHT' 768)",

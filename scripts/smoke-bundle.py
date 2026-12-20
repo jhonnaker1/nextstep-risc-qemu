@@ -92,7 +92,7 @@ def main():
             v = subprocess.run([str(root / 'bin' / (p + EXE)), '--version'], check=True,
                                capture_output=True, text=True, env=ENV).stdout.splitlines()[0]
             print(f'ok   {p}: {v}')
-        fw = root / ('bin' if WINDOWS else 'share/qemu')
+        fw = root / ('bin/share' if WINDOWS else 'share/qemu')
         if b'-nextstep-risc-qemu' not in (fw / 'hppa-firmware-nextstep.img').read_bytes():
             sys.exit('FAIL hppa-firmware-nextstep.img is not the patched build')
         boot(root, 'HP 715, patched SeaBIOS-hppa', 'qemu-system-hppa',
