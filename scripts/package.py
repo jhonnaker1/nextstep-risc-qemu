@@ -25,6 +25,13 @@ LINUX_SYSTEM = re.compile(r'lib(c|m|dl|rt|pthread|resolv|util|gcc_s|stdc\+\+|z|f
     r'gbm|drm|X|xcb|wayland|xkbcommon|pulse|asound|systemd|dbus|expat|bsd|md|brotli|graphite2|'
     r'pixman|thai|datrie|cap|gcrypt|gpg-error|lzma|zstd|lz4|bz2|sndfile|FLAC|ogg|vorbis|opus|'
     r'mp3lame|mpg123|apparmor|wrap|asyncns|nsl|Xau|Xdmcp|udev|pulsecommon-[\d.]+)[-.\d_]*\.so|ld-linux')
+# whole families, whatever follows the name (libpangocairo, libgdk_pixbuf, libX11-xcb, ...)
+LINUX_SYSTEM_FAMILY = re.compile(r'lib(glib|gio|gobject|gmodule|gtk|gdk|pango|cairo|atk|atspi|'
+    r'harfbuzz|X|xcb|wayland|xkbcommon|pulse|EGL|GL|epoxy|drm|gbm|systemd)[\w.+-]*\.so')
+
+
+def linux_system(name):
+    return bool(LINUX_SYSTEM.match(name) or LINUX_SYSTEM_FAMILY.match(name))
 PROGRAMS = ('qemu-system-sparc', 'qemu-system-hppa', 'qemu-img')
 SCRIPTS = ('boot-ss20.sh', 'boot-715.sh', 'conbridge.py', 'kbd.py', 'kbd715.py')
 FIRMWARE = ('QEMU,tcx.bin', 'QEMU,cgthree.bin',
@@ -76,22 +83,37 @@ def ldd(binary):
     return out
 
 
+def needed(binary):
+    """Libraries an ELF file links to directly (DT_NEEDED)."""
+    return re.findall(r'\(NEEDED\)\s+Shared library: \[(.+?)\]', run('readelf', '-d', str(binary)))
+
+
 def bundle_libraries_linux(stage):
-    """Copy the libraries a desktop may lack into lib/; RUNPATH $ORIGIN finds them."""
+    """Copy the libraries a desktop may lack into lib/; RUNPATH $ORIGIN finds them. Only
+    what the programs (and the copied libraries) link to directly: what a system library
+    such as GTK needs stays the system's, so no library is loaded in two copies."""
     lib = stage / 'lib'
     lib.mkdir()
     seen = {}
-    for p in PROGRAMS:
-        for name, src in ldd(stage / 'bin' / p).items():   # ldd lists indirect ones too
-            if not LINUX_SYSTEM.match(name) and name not in seen:
-                seen[name] = src.resolve()
-                shutil.copy2(src, lib / name)
-                (lib / name).chmod(0o755)
-                run('strip', '--strip-debug', str(lib / name))
+    todo = [stage / 'bin' / p for p in PROGRAMS]
+    while todo:
+        f = todo.pop()
+        where = ldd(f)
+        for name in needed(f):
+            if linux_system(name) or name in seen:
+                continue
+            if name not in where:
+                sys.exit(f'{f.name}: {name} not found')
+            seen[name] = where[name].resolve()
+            shutil.copy2(where[name], lib / name)
+            (lib / name).chmod(0o755)
+            run('strip', '--strip-debug', str(lib / name))
+            todo.append(lib / name)
     for p in PROGRAMS:
         run('patchelf', '--set-rpath', '$ORIGIN/../lib', str(stage / 'bin' / p))
     for f in lib.iterdir():
         run('patchelf', '--set-rpath', '$ORIGIN', str(f))
+    print('bundled:', ' '.join(sorted(seen)) or '(none)')
     return seen
 
 
