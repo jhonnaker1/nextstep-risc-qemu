@@ -268,7 +268,10 @@ Tips:
   boot attempt leaves the LANCE running into the kernel. At `ok`, type
   `boot cdrom` to install; afterwards the ROM boots the disk. In menus,
   Ctrl-N and Ctrl-P move when the arrow keys don't. Network settings as for
-  NEXTSTEP: 10.0.2.15, netmask 255.255.255.0, no name service.
+  NEXTSTEP: 10.0.2.15, netmask 255.255.255.0, no name service. The installer
+  sets no router: add it as root with `route add default 10.0.2.2 1` (lost on
+  reboot). `/usr/sbin/ping 10.0.2.2` then answers "alive". Sound works through the DBRI (`cat
+  /usr/demo/SOUND/sounds/*.au > /dev/audio`).
 
   ```sh
   QEMU=build/qemu-system-sparc ROM=/path/to/ss20_v2.25_rom ISO=/path/to/solaris_2.1_sparc.iso \
