@@ -12,7 +12,7 @@ does not reach it; the SS-4 NVRAM in the README makes the same change.
 
 --- a/hw/display/tcx.c
 +++ b/hw/display/tcx.c
-@@ -162,6 +162,36 @@
+@@ -175,6 +175,36 @@
      }
  }
  
@@ -36,11 +36,11 @@ does not reach it; the SS-4 NVRAM in the README makes the same change.
 +    };
 +    uint8_t *q;
 +
-+    q = memmem(rom, len, intr, sizeof(intr));
++    q = tcx_find(rom, len, intr, sizeof(intr));
 +    if (q) {
 +        q[4] = 0x3d;
 +    }
-+    q = memmem(rom, len, ints, sizeof(ints));
++    q = tcx_find(rom, len, ints, sizeof(ints));
 +    if (q) {
 +        q[4] = 0x07;
 +    }
@@ -49,7 +49,7 @@ does not reach it; the SS-4 NVRAM in the README makes the same change.
  /* The FCode header holds a 16 bit sum of everything after the header. */
  static void tcx_fix_fcode_checksum(uint8_t *rom, int len)
  {
-@@ -879,6 +909,7 @@
+@@ -892,6 +922,7 @@
              tcx_patch_fcode_default(rom, len, 0x05, s->width);
              tcx_patch_fcode_fbsize(rom, len,
                                     ROUND_UP(s->width * s->height, 0x1000));

@@ -12,7 +12,23 @@
  #include "qemu/datadir.h"
  #include "qapi/error.h"
  #include "ui/console.h"
-@@ -38,8 +43,6 @@
+@@ -35,11 +40,22 @@
+ #include "qemu/module.h"
+ #include "qom/object.h"
+ 
++/* memmem() is not in every C library (Windows has none). */
++static uint8_t *tcx_find(uint8_t *buf, size_t len, const void *pat, size_t n)
++{
++    size_t i;
++
++    for (i = 0; n <= len && i <= len - n; i++) {
++        if (memcmp(buf + i, pat, n) == 0) {
++            return buf + i;
++        }
++    }
++    return NULL;
++}
++
  #define TCX_ROM_FILE "QEMU,tcx.bin"
  #define FCODE_MAX_ROM_SIZE 0x10000
  
@@ -21,7 +37,7 @@
  #define TCX_DAC_NREGS    16
  #define TCX_THC_NREGS    0x1000
  #define TCX_DHC_NREGS    0x4000
-@@ -123,8 +126,54 @@
+@@ -123,8 +139,54 @@
      }
  
      return ret;
@@ -45,8 +61,8 @@
 +            return;
 +        }
 +    }
-+}
-+
+ }
+ 
 +/* The FCode also maps in the 8 bit plane with a compiled-in 1024x768 size. */
 +static void tcx_patch_fcode_fbsize(uint8_t *rom, int len, uint32_t size)
 +{
@@ -59,8 +75,8 @@
 +            return;
 +        }
 +    }
- }
- 
++}
++
 +/* The FCode header holds a 16 bit sum of everything after the header. */
 +static void tcx_fix_fcode_checksum(uint8_t *rom, int len)
 +{
@@ -76,7 +92,7 @@
  static void update_palette_entries(TCXState *s, int start, int end)
  {
      int i;
-@@ -206,8 +255,8 @@
+@@ -206,8 +268,8 @@
      }
  }
  
@@ -87,7 +103,7 @@
  
  static bool tcx_update_display(void *opaque)
  {
-@@ -225,7 +274,7 @@
+@@ -225,7 +287,7 @@
      d = surface_data(surface);
      s = ts->vram;
      dd = surface_stride(surface);
@@ -96,7 +112,7 @@
  
      snap = memory_region_snapshot_and_clear_dirty(&ts->vram_mem, 0x0,
                                               memory_region_size(&ts->vram_mem),
-@@ -277,7 +326,7 @@
+@@ -277,7 +339,7 @@
      s24 = ts->vram24;
      cptr = ts->cplane;
      dd = surface_stride(surface);
@@ -105,7 +121,7 @@
  
      snap = memory_region_snapshot_and_clear_dirty(&ts->vram_mem, 0x0,
                                               memory_region_size(&ts->vram_mem),
-@@ -367,8 +416,8 @@
+@@ -367,8 +429,8 @@
      s->r[256] = s->g[256] = s->b[256] = 255;
      s->r[258] = s->g[258] = s->b[258] = 255;
      update_palette_entries(s, 0, 260);
@@ -116,7 +132,7 @@
                                DIRTY_MEMORY_VGA);
      s->dac_index = 0;
      s->dac_state = 0;
-@@ -585,9 +634,9 @@
+@@ -585,9 +647,9 @@
                  }
              }
          } else {
@@ -128,7 +144,7 @@
              }
          }
          tcx_set_dirty(s, addr, len);
-@@ -618,10 +667,10 @@
+@@ -618,10 +680,10 @@
                  }
              }
          } else {
@@ -142,7 +158,7 @@
              }
          }
          tcx_set_dirty(s, addr, len);
-@@ -666,8 +715,8 @@
+@@ -666,8 +728,8 @@
          return;
      }
      ymax = MIN(s->height, ymin + 32);
@@ -153,7 +169,7 @@
  
      tcx_set_dirty(s, start, end - start);
  }
-@@ -755,7 +804,7 @@
+@@ -755,7 +817,7 @@
      TCXState *s = TCX(dev);
      Object *obj = OBJECT(dev);
      ram_addr_t vram_offset = 0;
@@ -162,7 +178,7 @@
      uint8_t *vram_base;
      char *fcode_filename;
  
-@@ -816,11 +865,38 @@
+@@ -816,11 +878,38 @@
      /* 10/ROM : FCode ROM */
      fcode_filename = qemu_find_file(QEMU_FILE_TYPE_BIOS, TCX_ROM_FILE);
      if (fcode_filename) {
@@ -191,7 +207,7 @@
 +                 * this; NEXTSTEP 3.3 then draws with 4 bits per colour
 +                 * channel, so it is only done when TCX_HIDE_8BIT is set.
 +                 */
-+                uint8_t *q = memmem(rom, len, "tcx-8-bit", 9);
++                uint8_t *q = tcx_find(rom, len, "tcx-8-bit", 9);
 +
 +                if (q) {
 +                    q[8] = 'x';
@@ -204,7 +220,7 @@
      }
  
      /* 0/DFB8 : 8-bit plane */
-@@ -855,6 +931,14 @@
+@@ -855,6 +944,14 @@
          memory_region_init_io(&s->thc24, OBJECT(s), &tcx_dummy_ops, s,
                                "tcx.thc24", TCX_THC_NREGS);
          sysbus_init_mmio(sbd, &s->thc24);
