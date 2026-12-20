@@ -1,0 +1,53 @@
+SuperSPARC MXCC: the stream source and destination registers read back with
+RDY (bit 63) set, since QEMU completes the 32-byte stream copy when the
+register is written; the stream data and error registers read back too.
+SunOS 4.1.4 and Solaris 8 and 9 poll RDY after each block copy, read 0, and
+hung on the SS-20 right after the kernel loaded.
+
+--- a/target/sparc/ldst_helper.c
++++ b/target/sparc/ldst_helper.c
+@@ -604,8 +604,44 @@
+             } else {
+                 qemu_log_mask(LOG_UNIMP, "0x" TARGET_FMT_lx ": unimplemented"
+                                          " address, size: %d\n", addr, size);
++            }
++            break;
++        case 0x01c00000: /* MXCC stream data registers 0-3 */
++        case 0x01c00008:
++        case 0x01c00010:
++        case 0x01c00018:
++            if (size == 8) {
++                ret = env->mxccdata[(addr >> 3) & 3];
++            } else {
++                qemu_log_mask(LOG_UNIMP,
++                              "%08x: unimplemented access size: %d\n", addr,
++                              size);
++            }
++            break;
++        case 0x01c00100: /* MXCC stream source */
++        case 0x01c00200: /* MXCC stream destination */
++            /*
++             * The stream operation is done when it is written, so it always
++             * reads back ready (bit 63, RDY).  SunOS 4.1.4 polls for it after
++             * each block copy; it read 0 and hung after loading the kernel.
++             */
++            if (size == 8) {
++                ret = env->mxccregs[addr == 0x01c00100 ? 0 : 1] | (1ULL << 63);
++            } else {
++                qemu_log_mask(LOG_UNIMP,
++                              "%08x: unimplemented access size: %d\n", addr,
++                              size);
+             }
+             break;
++        case 0x01c00e00: /* MXCC error register */
++            if (size == 8) {
++                ret = env->mxccregs[6];
++            } else {
++                qemu_log_mask(LOG_UNIMP,
++                              "%08x: unimplemented access size: %d\n", addr,
++                              size);
++            }
++            break;
+         case 0x01c00a00: /* MXCC control register */
+             if (size == 8) {
+                 ret = env->mxccregs[3];

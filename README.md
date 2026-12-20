@@ -6,7 +6,7 @@ boot to the desktop on two emulated machines:
 - **HP 9000/715** (PA-RISC, `qemu-system-hppa -M 715`)
 - **Sun SPARCstation 20** (`qemu-system-sparc -M SS-20`)
 
-Solaris 2.1 to 7 also run on the SS-20. The SS-20's NEXTSTEP and OPENSTEP 4.2 disks also boot to the desktop on
+SunOS 4.1.4 and Solaris 2.1 to 9 also run on the SS-20. The SS-20's NEXTSTEP and OPENSTEP 4.2 disks also boot to the desktop on
 QEMU's **SPARCstation 5** (`-M SS-5`), **SPARCstation 10** (`-M SS-10`) and
 **SPARCstation 4** (`-M SS-4`). Sound and networking work under both systems
 on all four Sun machines.
@@ -94,6 +94,7 @@ the order below.
 | `21-ledma-dvma-base-reset.patch` | Solaris 2.1/2.2: the Ethernet DMA's base-address register, which supplies the top byte of the LANCE's 24-bit addresses, resets to the DVMA base (0xff000000) instead of 0. These releases never set it, so their LANCE rings went to unmapped IOMMU addresses: the `le` driver hung after "Configuring the /dev directory", or IOMMU errors crashed the kernel. NEXTSTEP is unaffected (its 16 MB DVMA window ignores the top byte) |
 | `22-srmmu-kernel-context-fallback.patch` | Solaris 2.1/2.2: a kernel-mode access to a kernel address (0xf0000000 and up) that fails in another process's context uses the kernel context's supervisor-only mapping. These kernels switch briefly to a context with no kernel mappings to flush it; a real SuperSPARC keeps the kernel's entries in its TLB, but QEMU flushes its TLB on every context switch, so the boot stopped with "Trap 0x21 … while interrupts disabled" |
 | `23-scsi-cd-read-retry-changeable.patch` | Solaris 2.1/2.2: the CD reports the read retry count (mode page 1) as changeable. Their `sd` driver sets it to 0 when it opens the CD and gave up on the root file system when QEMU refused |
+| `24-mxcc-stream-ready.patch` | SunOS 4.1.4, Solaris 8 and 9: the SuperSPARC's MXCC stream source and destination registers read back with the ready bit (bit 63) set; the stream data and error registers read back too. QEMU finishes a stream copy as soon as it is started, but read these registers as 0, so kernels that wait for the ready bit after each block copy hung on the SS-20 right after loading |
 
 ### OpenBIOS for the SS-20 (`patches/openbios/`)
 
@@ -248,6 +249,14 @@ Tips:
     -global scsi-cd.quirk_mode_page_vendor_specific_apple=on \
     -global scsi-cd.quirk_mode_page_set_block_size=on
   ```
+- **SunOS 4.1.4, Solaris 8 and 9 on the same SS-20** boot to login (SunOS)
+  and the CDE login (8, 9) with Sun's ROM and patch 24, from disks installed
+  elsewhere. SunOS's disk is at target 3 and boots by itself (`DISKFMT=qcow2`,
+  `VGA=cg3` or none); the Solaris disks were installed at target 0
+  (`DISKUNIT=0`, `VGA=tcx`): type `boot disk0` at `ok`. A Solaris 2.4 disk
+  installed on an SS-5 boots on `MACH=SS-5` (OBP 2.15, 256 MB) the same way;
+  on the SS-20 it can't find its devices, since Solaris records the
+  machine's device paths at install time. SunOS 4.1.4 also boots on the SS-5.
 - **SS-5:** use its own `NVRAM=` file; the SS-20's is rejected ("Incorrect
   configuration checksum") and reset to defaults. With the defaults,
   `diag-switch?` is true and the ROM tries a network boot first. That
