@@ -11,6 +11,10 @@
 cd "${0:A:h}"
 BOOT=${1:-cd}; shift 2>/dev/null
 ISO=${ISO:?set ISO to the NEXTSTEP 3.3 RISC CD image}
+# In a release download (this script in scripts/, QEMU in bin/), use the bundled QEMU and firmware.
+BUNDLE=${0:A:h:h}
+[[ -z $QEMU && -x $BUNDLE/bin/qemu-system-hppa ]] && QEMU=$BUNDLE/bin/qemu-system-hppa
+[[ -z $FW && -f $BUNDLE/share/qemu/hppa-firmware-nextstep.img ]] && FW=$BUNDLE/share/qemu/hppa-firmware-nextstep.img
 QEMU=${QEMU:-qemu-system-hppa}
 # Patched SeaBIOS-hppa firmware (512-byte-aligned boot reads), if built
 BIOSARG=(); [[ -n $FW && -f $FW ]] && BIOSARG=(-bios "$FW")

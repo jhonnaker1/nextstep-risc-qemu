@@ -109,6 +109,15 @@ then crashes when it starts loading the kernel.
 | `03-sbus-ss20-dbri-probe.patch` | Adds SBus slot 14 (0xe) to the SS-10/20 ranges and probes the on-board DBRI's FCode PROM at `e,1000`, as Sun's OBP does, so NEXTSTEP finds Sun Audio. Also widens the unit-address buffer, which cut `e,1000` to `e,100` |
 | `04-build-on-64-bit-arm-hosts.patch` | Build fix: `switch-arch` mapped `arm64` (Apple silicon) to 32-bit `arm`, so the host Forth bootstrap truncated pointers and crashed building `bootstrap.dict` |
 
+## Downloads
+
+[Releases](https://github.com/jhonnaker1/nextstep-risc-qemu/releases) has a
+ready-built download for macOS on Apple silicon: QEMU with every patch here,
+the patched SeaBIOS-hppa and OpenBIOS firmware, the libraries it needs, and
+the launch scripts. See [docs/bundle.md](docs/bundle.md) for using it and
+[docs/release.md](docs/release.md) for how it is made. Guest media and Sun's
+PROMs are not included.
+
 ## Building
 
 ```sh

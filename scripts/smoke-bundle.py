@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Smoke-test a release download: smoke-bundle.py ARCHIVE.tar.gz
+
+Unpacks the archive into a temporary folder and, using only what is inside it:
+- checks that no binary or library loads anything outside the download or the system,
+- runs qemu-img and both emulators with --version,
+- starts each machine headless with its bundled firmware and waits for the firmware's
+  banner on the serial port: the HP 715 with the patched SeaBIOS-hppa, the SS-20 with the
+  patched OpenBIOS, and the SS-5 with QEMU's own OpenBIOS found without -L (so QEMU
+  finds share/qemu by itself).
+No guest media or Sun PROMs are needed.
+"""
+import subprocess, sys, tarfile, tempfile, time
+from pathlib import Path
+
+SYSTEM = ('/System/', '/usr/lib/', '@executable_path/../lib/', '@loader_path/')
+
+
+def check_libraries(root):
+    for f in sorted((root / 'bin').iterdir()) + sorted((root / 'lib').iterdir()):
+        out = subprocess.run(['otool', '-L', str(f)], check=True, capture_output=True, text=True).stdout
+        for line in out.splitlines()[1:]:
+            name = line.strip().split(' (')[0]
+            if name and not name.startswith(SYSTEM) and name != '@loader_path/' + f.name:
+                sys.exit(f'FAIL {f.name} loads {name}')
+    print('ok   libraries: only the download and the system')
+
+
+def boot(root, name, program, args, banner, seconds=60):
+    with tempfile.TemporaryDirectory() as t:
+        log = Path(t) / 'serial.log'
+        cmd = [str(root / 'bin' / program), *args, '-display', 'none', '-monitor', 'none',
+               '-nic', 'none', '-serial', f'file:{log}', '-nodefaults']
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            end = time.time() + seconds
+            while time.time() < end:
+                done = p.poll() is not None     # SeaBIOS-hppa powers off with nothing to boot
+                if log.exists() and banner.encode() in log.read_bytes():
+                    print(f'ok   {name}: "{banner}"')
+                    return
+                if done:
+                    sys.exit(f'FAIL {name}: QEMU exited: {p.stdout.read().decode(errors="replace")}')
+                time.sleep(0.5)
+            sys.exit(f'FAIL {name}: no "{banner}" in {seconds} s; serial: {log.read_bytes()[-300:]!r}')
+        finally:
+            p.kill()
+            p.wait()
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    with tempfile.TemporaryDirectory() as t:
+        with tarfile.open(sys.argv[1]) as tf:
+            tf.extractall(t, filter='data')
+        root = next(Path(t).iterdir())
+        check_libraries(root)
+        for p in ('qemu-img', 'qemu-system-sparc', 'qemu-system-hppa'):
+            v = subprocess.run([str(root / 'bin' / p), '--version'], check=True,
+                               capture_output=True, text=True).stdout.splitlines()[0]
+            print(f'ok   {p}: {v}')
+        fw = root / 'share/qemu'
+        if b'-nextstep-risc-qemu' not in (fw / 'hppa-firmware-nextstep.img').read_bytes():
+            sys.exit('FAIL hppa-firmware-nextstep.img is not the patched build')
+        boot(root, 'HP 715, patched SeaBIOS-hppa', 'qemu-system-hppa',
+             ['-M', '715', '-m', '256', '-bios', str(fw / 'hppa-firmware-nextstep.img')],
+             'SeaBIOS PA-RISC 32-bit Firmware')
+        boot(root, 'SS-20, patched OpenBIOS', 'qemu-system-sparc',
+             ['-M', 'SS-20', '-m', '256', '-bios', str(fw / 'openbios-sparc32-nextstep.elf')],
+             'Welcome to OpenBIOS')
+        boot(root, 'SS-5, QEMU OpenBIOS from share/qemu', 'qemu-system-sparc',
+             ['-M', 'SS-5', '-m', '64'], 'Welcome to OpenBIOS')
+    print('all passed')
+
+
+if __name__ == '__main__':
+    main()

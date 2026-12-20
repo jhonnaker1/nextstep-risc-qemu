@@ -17,6 +17,12 @@ cd "${0:A:h}"
 #              with diag-switch? false (see the README). MACH=SS-10 (patch 14) takes
 #              ROM=its OBP 2.25 image and its own NVRAM; MACH=SS-4 (patch 15) its
 #              OBP 2.20 image and an SS-5-style NVRAM.
+# In a release download (this script in scripts/, QEMU in bin/), use the bundled QEMU, and the
+# bundled patched OpenBIOS when no Sun ROM is given.
+BUNDLE=${0:A:h:h}
+[[ -z $QEMU && -x $BUNDLE/bin/qemu-system-sparc ]] && QEMU=$BUNDLE/bin/qemu-system-sparc
+[[ -z $ROM && -z $OPENBIOS && -f $BUNDLE/share/qemu/openbios-sparc32-nextstep.elf ]] &&
+  OPENBIOS=$BUNDLE/share/qemu/openbios-sparc32-nextstep.elf
 ISO=${ISO:?set ISO to the NEXTSTEP 3.3 RISC CD image}
 if [[ -n $OPENBIOS ]]; then
   BIOSARGS=(-bios "$OPENBIOS" -prom-env 'auto-boot?=true'

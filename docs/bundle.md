@@ -1,0 +1,68 @@
+# nextstep-risc-qemu for macOS
+
+QEMU 11.1.4 with the patches from
+[nextstep-risc-qemu](https://github.com/jhonnaker1/nextstep-risc-qemu), built
+for macOS on Apple silicon. It runs NeXTSTEP 3.3 RISC and OPENSTEP 4.2 on an
+emulated HP 715 (PA-RISC) and Sun SPARCstation 20, 10, 5 and 4, plus SunOS
+4.1.4 and Solaris 2.1 to 9 on the SPARCstation 20. The repository's README
+has the full notes.
+
+| Folder | Contents |
+| --- | --- |
+| `bin/` | `qemu-system-sparc`, `qemu-system-hppa`, `qemu-img` |
+| `lib/` | the libraries they need (from Homebrew), so nothing else has to be installed |
+| `share/qemu/` | firmware: QEMU's own, plus the patched `hppa-firmware-nextstep.img` (HP 715) and OpenBIOS (`openbios-sparc32-nextstep.elf`, also installed as QEMU's default `openbios-sparc32`, since QEMU's stock OpenBIOS doesn't start on the patched SS-5) |
+| `scripts/` | `boot-715.sh` and `boot-ss20.sh`, which use the QEMU and firmware in this download |
+| `licenses/` | licenses of QEMU, the firmware, this project and the bundled libraries |
+
+Not included: NEXTSTEP, OPENSTEP or Solaris media, disk images, and Sun's
+OpenBoot PROMs. You need your own.
+
+## First start
+
+The binaries are signed ad hoc, not notarized. If macOS blocks them, remove
+the download's quarantine flag once:
+
+```sh
+xattr -dr com.apple.quarantine nextstep-risc-qemu-*-macos-arm64
+```
+
+The scripts change into `scripts/` and keep their logs, NVRAM files and
+default disks there, so give `ISO=`, `DISK=` and `ROM=` as absolute paths.
+
+## HP 715
+
+```sh
+# install from CD onto a new disk, then boot the disk
+ISO=/path/to/NeXTSTEP-3.3-RISC.iso DISK=/path/to/ns33-hppa.img scripts/boot-715.sh cd
+ISO=/path/to/NeXTSTEP-3.3-RISC.iso DISK=/path/to/ns33-hppa.img scripts/boot-715.sh disk
+```
+
+Create the disk first with `bin/qemu-img create -f raw /path/to/ns33-hppa.img 2G`.
+The script uses the patched firmware automatically.
+
+## SPARCstation 20
+
+With Sun's OpenBoot 2.25 PROM (`ROM=`), or without it, using the bundled
+OpenBIOS (no `ROM=`):
+
+```sh
+ISO=/path/to/NeXTSTEP-3.3-RISC.iso DISK=/path/to/ns33-sparc.img ROM=/path/to/ss20_v2.25_rom \
+  VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
+ISO=/path/to/NeXTSTEP-3.3-RISC.iso DISK=/path/to/ns33-sparc.img \
+  VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
+```
+
+The script creates a 2 GB disk if `DISK=` doesn't exist. With Sun's PROM,
+at `ok` type `boot cdrom` to install; on the first boot from disk type
+`setenv boot-device disk` and `setenv diag-switch? false`. The SS-5, SS-10
+and SS-4 take `MACH=SS-5`, `MACH=SS-10` or `MACH=SS-4` with their own PROM
+and NVRAM file; Solaris and SunOS need the settings described in the
+repository's README.
+
+## Source
+
+`BUILD-INFO.txt` names the repository commit this was built from. The source
+is QEMU 11.1.4 (https://download.qemu.org/qemu-11.1.4.tar.xz) with the
+repository's `patches/` applied; the release also has the patched source
+tree as a download.
