@@ -50,7 +50,8 @@ cross compilers and `toke` from fcode-utils on the `PATH`.
    ```sh
    rm pc-bios/openbios-sparc32
    cp ../roms/openbios/obj-sparc32/openbios-builtin.elf pc-bios/openbios-sparc32
-   ./pyvenv/bin/meson test --suite qtest-sparc --suite qtest-hppa ptimer-test
+   ./pyvenv/bin/meson test --suite qtest-sparc --suite qtest-hppa
+   ./pyvenv/bin/meson test ptimer-test
    ```
 6. Package and test, from this repository:
 

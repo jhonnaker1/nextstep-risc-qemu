@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Build packages
         run: |
@@ -81,14 +81,15 @@ jobs:
           # starts on the patched microSPARC-II machines (patches/openbios/02).
           rm -f pc-bios/openbios-sparc32
           cp ../roms/openbios/obj-sparc32/openbios-builtin.elf pc-bios/openbios-sparc32
-          ./pyvenv/bin/meson test --print-errorlogs --suite qtest-sparc --suite qtest-hppa ptimer-test
+          ./pyvenv/bin/meson test --print-errorlogs --suite qtest-sparc --suite qtest-hppa
+          ./pyvenv/bin/meson test --print-errorlogs ptimer-test
 
       - name: Package and smoke-test the download
         run: |
           python3 scripts/package.py --tree qemu-11.1.4 --out dist
           python3 scripts/smoke-bundle.py dist/nextstep-risc-qemu-*-linux-x86_64.tar.gz
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: nextstep-risc-qemu-linux-x86_64
           path: |
