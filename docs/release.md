@@ -1,15 +1,17 @@
 # Making a release download
 
-The Linux x86-64 download is built by GitHub Actions
-([.github/workflows/linux.yml](../.github/workflows/linux.yml)) on every
-change to `patches/` or `scripts/`, with the same steps as below on Ubuntu
-22.04: patches, QEMU, both firmware builds, the tests of step 5, packaging
-and the smoke test. Its archive is the run's artifact; download it from the
-run's page and attach it to the release.
+Both downloads are built by GitHub Actions
+([.github/workflows/build.yml](../.github/workflows/build.yml)) on every
+change to `patches/` or `scripts/`, with the steps below: Linux x86-64 on
+Ubuntu 22.04 and macOS arm64 on macOS 15. The firmware is built once, in the
+Linux job (macOS runners have no HP PA-RISC or SPARC cross compilers), and the
+macOS job uses those same two files. Each archive is one of the run's
+artifacts; download them from the run's page and attach them to the release.
 
-The macOS download is made on a Mac with Homebrew (glib, pixman, libslirp, libpng, jpeg-turbo,
-zstd, ninja, meson's Python), plus `hppa-linux-gnu-` and `sparc-linux-gnu-`
-cross compilers and `toke` from fcode-utils on the `PATH`.
+To build the macOS download on a Mac instead, you need Homebrew (glib, pixman,
+libslirp, libpng, jpeg-turbo, zstd, ninja), plus `hppa-linux-gnu-` and
+`sparc-linux-gnu-` cross compilers and `toke` from fcode-utils on the `PATH`
+for the firmware.
 
 1. Extract a fresh `qemu-11.1.4.tar.xz` and apply every patch, in the
    README's order (common, hppa, sparc, openbios). There must be no fuzz.
