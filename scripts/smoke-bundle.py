@@ -26,7 +26,7 @@ def check_libraries_linux(root):
         if 'not found' in out:
             sys.exit(f'FAIL {f.name}: {out}')
         for name, path in re.findall(r'(\S+) => (\S+)', out):
-            if name in bundled and not path.startswith(str(root / 'lib') + '/'):
+            if name in bundled and Path(path).resolve().parent != (root / 'lib').resolve():
                 sys.exit(f'FAIL {f.name} loads {name} from {path}, not from lib/')
     print(f'ok   libraries: all found, {len(bundled)} from the download')
 
