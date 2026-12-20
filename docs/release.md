@@ -67,6 +67,13 @@ cross compilers and `toke` from fcode-utils on the `PATH`.
 7. Boot real guests from the download: `python3 scripts/regress.py
    my-tests.json --qemu dist/nextstep-risc-qemu-*-macos-arm64/bin` (see
    [regress.md](regress.md)).
-8. Pack the patched source tree (without `build/` and firmware build output)
-   as `nextstep-risc-qemu-11.1.4-COMMIT-source.tar.xz`, and publish both
-   archives and the `.sha256` file as a GitHub release.
+8. Make the source archive from a fresh copy, not the build tree: extract
+   `qemu-11.1.4.tar.xz` again, apply every patch, add
+   `roms/seabios-hppa/.version` as in step 3, and pack that as
+   `nextstep-risc-qemu-11.1.4-COMMIT-source.tar.xz` (owner 0, no macOS
+   metadata). A built tree holds files that name the build machine: the
+   `subprojects/dtc` git clone (with the user's git identity in its log),
+   `roms/openbios/config-host.mak` and firmware build logs. Check the archive
+   for your email address, home folder and user name before publishing.
+9. Publish both downloads (macOS from step 6, Linux from the CI run's
+   artifact), the source archive and their `.sha256` files as a GitHub release.

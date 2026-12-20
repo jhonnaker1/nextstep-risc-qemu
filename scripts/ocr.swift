@@ -12,7 +12,13 @@ guard CommandLine.arguments.count == 2,
 let request = VNRecognizeTextRequest()
 request.recognitionLevel = .accurate
 request.usesLanguageCorrection = false
-try VNImageRequestHandler(cgImage: image).perform([request])
+do {
+    try VNImageRequestHandler(cgImage: image).perform([request])
+} catch {
+    // e.g. when the Mac is busy; report it, don't crash (regress.py retries)
+    FileHandle.standardError.write("ocr: \(error.localizedDescription)\n".data(using: .utf8)!)
+    exit(1)
+}
 for o in request.results ?? [] {
     if let t = o.topCandidates(1).first { print(t.string) }
 }

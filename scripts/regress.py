@@ -87,7 +87,12 @@ class Test:
                     break
         else:
             return []
-        out = subprocess.run([str(self.ocr), str(ppm)], capture_output=True, text=True).stdout
+        for _ in range(3):                          # recognition can fail on a busy Mac
+            r = subprocess.run([str(self.ocr), str(ppm)], capture_output=True, text=True)
+            if r.returncode == 0:
+                break
+            time.sleep(0.5)
+        out = r.stdout
         with open(self.work / 'screen-log.txt', 'a') as log:      # what each read saw
             log.write(f'--- {time.strftime("%H:%M:%S")}\n{out}')
         ppm.replace(self.work / 'screen.ppm')                     # keep only the latest
