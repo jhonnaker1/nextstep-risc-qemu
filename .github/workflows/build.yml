@@ -249,16 +249,9 @@ jobs:
         run: python3 -u scripts/package.py --tree qemu-11.1.4 --out dist
 
       - name: Diagnose qemu-system-sparc --version (build tree vs. download)
-        timeout-minutes: 5
-        run: |
-          D=$(ls -d dist/*/ | head -1)
-          echo "== DLLs of the download's qemu-system-sparc (only Windows on PATH)"
-          (cd "$D/bin" && PATH=/c/Windows/System32:/c/Windows /ucrt64/bin/ntldd -R qemu-system-sparc.exe) || true
-          for exe in qemu-11.1.4/build/qemu-system-sparc.exe "$D/bin/qemu-system-sparc.exe"; do
-            echo "== $exe, full PATH"; timeout 20 "$exe" --version; echo "exit $?"
-            echo "== $exe, only Windows on PATH"
-            PATH=/c/Windows/System32:/c/Windows /usr/bin/timeout 20 "$exe" --version; echo "exit $?"
-          done
+        timeout-minutes: 10
+        continue-on-error: true
+        run: python3 -u scripts/diag-windows.py qemu-11.1.4/build "$(ls -d dist/*/ | head -1)bin"
 
       - name: Smoke-test the download
         timeout-minutes: 10
