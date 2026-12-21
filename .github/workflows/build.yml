@@ -190,7 +190,7 @@ jobs:
             make patch diffutils bison flex git tar xz zip
           pacboy: >-
             gcc:p ninja:p pkgconf:p python:p glib2:p pixman:p libslirp:p SDL2:p
-            zstd:p libpng:p libjpeg-turbo:p
+            zstd:p libpng:p libjpeg-turbo:p ntldd:p
 
       - name: QEMU 11.1.4 source
         run: |
@@ -248,10 +248,17 @@ jobs:
         timeout-minutes: 10
         run: python3 -u scripts/package.py --tree qemu-11.1.4 --out dist
 
-      - name: Where the programs' DLLs load from
+      - name: Diagnose qemu-system-sparc --version (build tree vs. download)
         timeout-minutes: 5
         run: |
-          for f in dist/*/bin/*.exe; do echo "== $f"; PATH=/c/Windows/System32:/c/Windows ldd "$f" || true; done
+          D=$(ls -d dist/*/ | head -1)
+          echo "== DLLs of the download's qemu-system-sparc (only Windows on PATH)"
+          (cd "$D/bin" && PATH=/c/Windows/System32:/c/Windows /ucrt64/bin/ntldd -R qemu-system-sparc.exe) || true
+          for exe in qemu-11.1.4/build/qemu-system-sparc.exe "$D/bin/qemu-system-sparc.exe"; do
+            echo "== $exe, full PATH"; timeout 20 "$exe" --version; echo "exit $?"
+            echo "== $exe, only Windows on PATH"
+            PATH=/c/Windows/System32:/c/Windows /usr/bin/timeout 20 "$exe" --version; echo "exit $?"
+          done
 
       - name: Smoke-test the download
         timeout-minutes: 10
