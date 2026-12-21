@@ -190,7 +190,7 @@ jobs:
             make patch diffutils bison flex git tar xz zip
           pacboy: >-
             gcc:p ninja:p pkgconf:p python:p glib2:p pixman:p libslirp:p SDL2:p
-            zstd:p libpng:p libjpeg-turbo:p ntldd:p
+            zstd:p libpng:p libjpeg-turbo:p ntldd:p gdb:p
 
       - name: QEMU 11.1.4 source
         run: |
