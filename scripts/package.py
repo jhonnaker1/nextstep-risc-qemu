@@ -123,6 +123,12 @@ def bundle_libraries_linux(stage):
     return seen
 
 
+# DLLs that a DLL loads by name while running, so its import table does not list them.
+# MSYS2's SDL2.dll is sdl2-compat, a wrapper that loads SDL3.dll; without it every program
+# linked to SDL2 stops at start with a "Failed loading SDL3 library." dialog.
+LOADED_AT_RUN_TIME = {'sdl2.dll': ['SDL3.dll']}
+
+
 def bundle_libraries_windows(stage):
     """Copy the DLLs the programs need from the MSYS2 environment into bin/, where Windows
     finds them first; Windows' own DLLs (not in the environment) stay the system's."""
@@ -131,7 +137,8 @@ def bundle_libraries_windows(stage):
     todo = [stage / 'bin' / (p + EXE) for p in PROGRAMS]
     while todo:
         f = todo.pop()
-        for name in re.findall(r'DLL Name: (\S+)', run('objdump', '-p', str(f))):
+        for name in (re.findall(r'DLL Name: (\S+)', run('objdump', '-p', str(f)))
+                     + LOADED_AT_RUN_TIME.get(f.name.lower(), [])):
             src = envbin / name
             if name.lower() in seen or not src.exists():
                 continue

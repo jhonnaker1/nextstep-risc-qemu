@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""CI diagnostic (Windows): why does qemu-system-sparc --version hang from the download?
+"""CI diagnostic (Windows), run when the smoke test fails: compares qemu-system-sparc
+--version from the build tree and the download, lists the DLLs it loads and, if it hangs,
+prints the text of the dialog it is waiting on.
 diag-windows.py BUILD_DIR DOWNLOAD_BIN_DIR"""
 import ctypes, ctypes.wintypes as wt, os, subprocess, sys, time
 k32 = ctypes.windll.kernel32

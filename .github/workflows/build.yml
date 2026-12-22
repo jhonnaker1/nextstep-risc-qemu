@@ -248,14 +248,14 @@ jobs:
         timeout-minutes: 10
         run: python3 -u scripts/package.py --tree qemu-11.1.4 --out dist
 
-      - name: Diagnose qemu-system-sparc --version (build tree vs. download)
-        timeout-minutes: 10
-        continue-on-error: true
-        run: python3 -u scripts/diag-windows.py qemu-11.1.4/build "$(ls -d dist/*/ | head -1)bin"
-
       - name: Smoke-test the download
         timeout-minutes: 10
         run: python3 -u scripts/smoke-bundle.py dist/nextstep-risc-qemu-*-windows-x86_64.zip
+
+      - name: Diagnose qemu-system-sparc --version (build tree vs. download)
+        if: failure()
+        timeout-minutes: 10
+        run: python3 -u scripts/diag-windows.py qemu-11.1.4/build "$(ls -d dist/*/ | head -1)bin"
 
       - uses: actions/upload-artifact@v5
         with:
