@@ -1,0 +1,5 @@
+# Same bytes on every machine: Windows checkouts would otherwise turn the patches into
+# CRLF files, and BUILD-INFO.txt would call them modified.
+* text=auto
+*.patch -text
+*.sh text eol=lf

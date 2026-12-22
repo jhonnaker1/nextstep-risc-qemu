@@ -318,8 +318,8 @@ nextstep-risc-qemu commit: {commit}{' (patches modified!)' if dirty else ''}
 QEMU: 11.1.4 (https://download.qemu.org/qemu-11.1.4.tar.xz) with every patch in patches/
 Configured with: {args}
 Host: {host()}
-Firmware: share/qemu/hppa-firmware-nextstep.img = {fwver}
-          share/qemu/openbios-sparc32-nextstep.elf = QEMU's roms/openbios with patches/openbios
+Firmware: hppa-firmware-nextstep.img = {fwver}
+          openbios-sparc32-nextstep.elf = QEMU's roms/openbios with patches/openbios
 ''')
 
 
@@ -392,7 +392,7 @@ def main():
         with tarfile.open(archive, 'w:gz') as t:
             t.add(stage, arcname=name, filter=clean)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    (archive.parent / (archive.name + '.sha256')).write_text(f'{digest}  {archive.name}\n')
+    (archive.parent / (archive.name + '.sha256')).write_text(f'{digest}  {archive.name}\n', newline='\n')
     print(archive, f'{archive.stat().st_size / 1e6:.1f} MB', digest)
 
 

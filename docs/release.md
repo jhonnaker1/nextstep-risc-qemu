@@ -1,6 +1,6 @@
 # Making a release download
 
-Both downloads are built by GitHub Actions
+The downloads are built by GitHub Actions
 ([.github/workflows/build.yml](../.github/workflows/build.yml)) on every
 change to `patches/` or `scripts/`, with the steps below: Linux x86-64 on
 Ubuntu 22.04, macOS arm64 on macOS 15 and Windows x86-64 on Windows Server
@@ -79,5 +79,5 @@ for the firmware.
    `subprojects/dtc` git clone (with the user's git identity in its log),
    `roms/openbios/config-host.mak` and firmware build logs. Check the archive
    for your email address, home folder and user name before publishing.
-9. Publish both downloads (macOS from step 6, Linux from the CI run's
-   artifact), the source archive and their `.sha256` files as a GitHub release.
+9. Publish the downloads (all three from the CI run's
+   artifacts), the source archive and their `.sha256` files as a GitHub release.
