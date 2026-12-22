@@ -215,7 +215,10 @@ jobs:
         working-directory: qemu-11.1.4
         run: |
           T=$(cygpath -m "$PWD"); mkdir build && cd build
-          ../configure --target-list=hppa-softmmu,sparc-softmmu --enable-sdl \
+          # The default prefix, c:/, ends in a slash, which QEMU's search for share/ next to
+          # the program does not handle: it would look in c:/share. The prefix is never used.
+          ../configure --prefix=c:/qemu --bindir=. --with-suffix= \
+            --target-list=hppa-softmmu,sparc-softmmu --enable-sdl \
             --audio-drv-list=dsound,sdl --enable-slirp --disable-docs --disable-werror \
             --disable-gnutls --disable-nettle --disable-gcrypt --disable-curl --disable-libssh \
             --disable-capstone --disable-sdl-image --disable-gtk --disable-vte \
