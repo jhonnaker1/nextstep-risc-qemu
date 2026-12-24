@@ -316,6 +316,22 @@ Tips:
   2.4 disks installed on an SS-5 boot on `MACH=SS-5` (OBP 2.15, 256 MB) the
   same way; on the SS-20 they can't find their devices, since Solaris records
   the machine's device paths at install time. SunOS 4.1.4 also boots on the SS-5.
+- **Solaris 2.4 and 2.5.1 CDs:** the kernel can't mount these from a CD drive
+  (it does the same on unpatched QEMU). Attach the image as a second hard disk
+  too, at target 1, and type `boot disk1:d` at `ok`. `snapshot=on` keeps the
+  image unchanged. The script still attaches it as a CD, which needs 512-byte
+  blocks, or 2.5.1 stops with esp errors on the SS-20. Tested as far as the
+  installer's first screen: 2.5.1 on the SS-20 and 2.4 on the SS-5
+  (`MACH=SS-5 MEM=256`, with its own ROM and NVRAM).
+
+  ```sh
+  CD=/path/to/solaris_2.5.1_sparc.iso
+  QEMU=$B/qemu-system-sparc ROM=/path/to/ss20_v2.25_rom ISO=$CD \
+    DISK=/path/to/sol251.qcow2 DISKFMT=qcow2 DISKUNIT=0 NVRAM=sol251-nvram.bin \
+    VGA=tcx DISP=cocoa QEMU_ESP_IRQ_DELAY_US=0 scripts/boot-ss20.sh \
+    -drive file=$CD,format=raw,if=scsi,bus=0,unit=1,snapshot=on \
+    -global scsi-cd.physical_block_size=512
+  ```
 - **Router for Solaris 2.3 to 2.6:** with a static address the installer
   doesn't set one for QEMU's user networking. Before the first reboot, with
   the new system still mounted on `/a`, type in the installer's root shell:
