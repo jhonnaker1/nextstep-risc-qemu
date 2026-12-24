@@ -310,6 +310,43 @@
    ]
   },
   {
+   "name": "ss5-solaris23",
+   "env": {
+    "DISK": "/path/to/solaris23.qcow2",
+    "DISKFMT": "qcow2",
+    "NVRAM": "nv.bin",
+    "QEMU_ESP_IRQ_DELAY_US": "0",
+    "MACH": "SS-5",
+    "MEM": "256",
+    "ROM": "/path/to/ss5.bin",
+    "DISKUNIT": "0",
+    "VGA": "tcx"
+   },
+   "files": {
+    "nv.bin": "/path/to/ss5-nvram.bin"
+   },
+   "steps": [
+    {
+     "wait": [
+      "^ok\\b",
+      "for more information$"
+     ],
+     "timeout": 180
+    },
+    {
+     "type": "boot disk0\r",
+     "retype_if": "can't open boot device"
+    },
+    {
+     "wait": "console login",
+     "timeout": 900
+    }
+   ],
+   "fail": [
+    "panic\\b"
+   ]
+  },
+  {
    "name": "ss5-solaris24",
    "env": {
     "DISK": "/path/to/solaris24.qcow2",

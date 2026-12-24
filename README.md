@@ -9,7 +9,7 @@ NeXT's RISC systems to the desktop, with sound and networking:
 | **HP 9000/715** (PA-RISC) | `qemu-system-hppa -M 715` | NEXTSTEP 3.3 |
 | **Sun SPARCstation 20** | `qemu-system-sparc -M SS-20` | NEXTSTEP 3.3, OPENSTEP 4.2, SunOS 4.1.4, Solaris 2.1, 2.2, 2.5.1, 2.6, 7, 8 and 9 |
 | **Sun SPARCstation 10** | `qemu-system-sparc -M SS-10` | NEXTSTEP 3.3, OPENSTEP 4.2 (the SS-20's disks) |
-| **Sun SPARCstation 5** | `qemu-system-sparc -M SS-5` | NEXTSTEP 3.3, OPENSTEP 4.2 (the SS-20's disks), SunOS 4.1.4, Solaris 2.4 |
+| **Sun SPARCstation 5** | `qemu-system-sparc -M SS-5` | NEXTSTEP 3.3, OPENSTEP 4.2 (the SS-20's disks), SunOS 4.1.4, Solaris 2.3 and 2.4 |
 | **Sun SPARCstation 4** | `qemu-system-sparc -M SS-4` | NEXTSTEP 3.3, OPENSTEP 4.2 (the SS-20's disks) |
 
 These are the combinations that were tested. SunOS and Solaris were mostly
@@ -312,10 +312,10 @@ Tips:
   and the CDE login (8, 9) with Sun's ROM and patch 24, from disks installed
   elsewhere. SunOS's disk is at target 3 and boots by itself (`DISKFMT=qcow2`,
   `VGA=cg3` or none); the Solaris disks were installed at target 0
-  (`DISKUNIT=0`, `VGA=tcx`): type `boot disk0` at `ok`. A Solaris 2.4 disk
-  installed on an SS-5 boots on `MACH=SS-5` (OBP 2.15, 256 MB) the same way;
-  on the SS-20 it can't find its devices, since Solaris records the
-  machine's device paths at install time. SunOS 4.1.4 also boots on the SS-5.
+  (`DISKUNIT=0`, `VGA=tcx`): type `boot disk0` at `ok`. Solaris 2.3 and
+  2.4 disks installed on an SS-5 boot on `MACH=SS-5` (OBP 2.15, 256 MB) the
+  same way; on the SS-20 they can't find their devices, since Solaris records
+  the machine's device paths at install time. SunOS 4.1.4 also boots on the SS-5.
 - **SS-5:** use its own `NVRAM=` file; the SS-20's is rejected ("Incorrect
   configuration checksum") and reset to defaults. With the defaults,
   `diag-switch?` is true and the ROM tries a network boot first. That
