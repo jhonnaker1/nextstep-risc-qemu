@@ -1,31 +1,38 @@
-# NEXTSTEP 3.3 RISC on QEMU
+# NEXTSTEP 3.3 RISC and OPENSTEP 4.2 on QEMU
 
-Patches for [QEMU](https://www.qemu.org/) 11.1.4 that let NEXTSTEP 3.3 for RISC
-boot to the desktop on two emulated machines:
+Patches for [QEMU](https://www.qemu.org/) 11.1.4, and
+[ready-built downloads](#downloads) for macOS, Linux and Windows, that run
+NeXT's RISC systems to the desktop, with sound and networking:
 
-- **HP 9000/715** (PA-RISC, `qemu-system-hppa -M 715`)
-- **Sun SPARCstation 20** (`qemu-system-sparc -M SS-20`)
+| Machine | QEMU | Runs |
+|---|---|---|
+| **HP 9000/715** (PA-RISC) | `qemu-system-hppa -M 715` | NEXTSTEP 3.3 |
+| **Sun SPARCstation 20** | `qemu-system-sparc -M SS-20` | NEXTSTEP 3.3, OPENSTEP 4.2, SunOS 4.1.4, Solaris 2.1, 2.2, 2.5.1, 2.6, 7, 8 and 9 |
+| **Sun SPARCstation 10** | `qemu-system-sparc -M SS-10` | NEXTSTEP 3.3, OPENSTEP 4.2 (the SS-20's disks) |
+| **Sun SPARCstation 5** | `qemu-system-sparc -M SS-5` | NEXTSTEP 3.3, OPENSTEP 4.2 (the SS-20's disks), SunOS 4.1.4, Solaris 2.4 |
+| **Sun SPARCstation 4** | `qemu-system-sparc -M SS-4` | NEXTSTEP 3.3, OPENSTEP 4.2 (the SS-20's disks) |
 
-SunOS 4.1.4 and Solaris 2.1 to 9 also run on the SS-20. The SS-20's NEXTSTEP and OPENSTEP 4.2 disks also boot to the desktop on
-QEMU's **SPARCstation 5** (`-M SS-5`), **SPARCstation 10** (`-M SS-10`) and
-**SPARCstation 4** (`-M SS-4`). Sound and networking work under both systems
-on all four Sun machines.
+These are the combinations that were tested. SunOS and Solaris were mostly
+tested only as far as booting to their login; see [Running](#running).
 
 This is a personal fork, published as a patch set. It is **not** an upstream
 QEMU submission. See [About these patches](#about-these-patches).
 
 ## Status
 
+The two main machines; for the SS-10, SS-5 and SS-4 see the tips under
+[Running](#running).
+
 | | HP 715 | SPARCstation 20 |
 |---|---|---|
 | Install from CD | yes | yes |
 | Boot to the desktop | yes | yes |
-| Graphics | Artist, 1024 × 768 × 24 by default (WIDTH/HEIGHT up to 2048 × 1536); 256 colours and greyscale also work (Configure.app: RGB:256/8 or BW:8) | TCX (S24), 1024 × 768 × 24 or 1152 × 900 × 24 (`GFX=`) |
+| Graphics | Artist, 1024 × 768 × 24 by default (`WIDTH=`/`HEIGHT=` up to 2048 × 1536); 256 colours and greyscale also work (Configure.app: RGB:256/8 or BW:8) | TCX (S24), 1024 × 768 × 24 or 1152 × 900 × 24 (`GFX=`) |
 | Keyboard and mouse | PS/2 | Sun Type 5 and Sun mouse |
 | Ethernet | i82596; ping works | Lance; ping works |
 | Sound | Harmony, works | DBRI + CS4215, works |
 | CPU | QEMU's default | SuperSPARC-II by default; `-cpu TI-SuperSparc-40`, `-50`, `-51` and `-60` also boot (not `-61`) |
-| Memory | 256 MB by default (MEM=) | 512 MB by default (MEM=; 256 MB also tested) |
+| Memory | 256 MB by default (`MEM=`) | 512 MB by default (`MEM=`; 256 MB also tested) |
 | Firmware | patched SeaBIOS-hppa | Sun OBP 2.25, or the free OpenBIOS (patched) |
 
 ### Known problems
@@ -36,13 +43,14 @@ QEMU submission. See [About these patches](#about-these-patches).
 - **SS-20 with `-cpu TI-SuperSparc-61`:** NEXTSTEP's boot stops with "Unsupported module type: IMPL=0x0 VERS=0x1". QEMU's 61 differs from its 51 only in the CPU version number (4 instead of 0); use `-cpu TI-SuperSparc-51` instead, since QEMU doesn't emulate clock speed.
 - **Solaris 2.1 install:** one run (of several) stopped with "Data Access Error … while interrupts disabled" just after the IP address was entered; it didn't happen again, and the cause is unknown.
 - **SPARC sound:** recording is not emulated (the DBRI and CS4231 emulations have no input path; CS4231 capture returns silence).
+- **Linux and Windows downloads:** they pass automated checks (register-level tests, and each machine's firmware starting), but nobody has reported on running a guest with them on a real desktop yet. Guests are tested on macOS.
 
 ## Patches
 
 All patches apply with `patch -p1` to an unmodified `qemu-11.1.4` tree, in
 the order below.
 
-### Both machines (`patches/common/`)
+### All machines (`patches/common/`)
 
 | Patch | What it does |
 |---|---|
@@ -112,16 +120,19 @@ then crashes when it starts loading the kernel.
 
 ## Downloads
 
-[Releases](https://github.com/jhonnaker1/nextstep-risc-qemu/releases) has a
-ready-built download for macOS on Apple silicon and one for Linux on x86-64;
-from v1.2 on there is also one for Windows on x86-64, and all three are built
-by GitHub Actions. Each has QEMU with every patch here,
-the patched SeaBIOS-hppa and OpenBIOS firmware, the libraries it needs, and
-the launch scripts. See [docs/bundle.md](docs/bundle.md) for using it and
+[Releases](https://github.com/jhonnaker1/nextstep-risc-qemu/releases) has
+ready-built downloads for macOS on Apple silicon, Linux on x86-64 and Windows
+on x86-64, all built by GitHub Actions. Each has QEMU with every patch here,
+the patched SeaBIOS-hppa and OpenBIOS firmware, the libraries it needs (on
+Linux, GTK, PulseAudio and glib come from the system), and the launch scripts. See [docs/bundle.md](docs/bundle.md) for using it and
 [docs/release.md](docs/release.md) for how it is made. Guest media and Sun's
 PROMs are not included.
 
 ## Building
+
+In a clone of this repository, with `qemu-11.1.4.tar.xz` from
+[download.qemu.org](https://download.qemu.org/qemu-11.1.4.tar.xz) in it (on a
+Mac, use `make -j"$(sysctl -n hw.ncpu)"`):
 
 ```sh
 tar xf qemu-11.1.4.tar.xz
@@ -132,8 +143,9 @@ make -j"$(nproc)"
 ```
 
 The HP 715 also needs the patched firmware: rebuild `roms/seabios-hppa` with
-an `hppa-linux` cross compiler and pass the resulting `hppa-firmware.img` to
-`boot-715.sh` as `FW=`.
+an `hppa-linux-gnu-` cross compiler (step 3 of
+[docs/release.md](docs/release.md) has the commands) and pass the resulting
+`hppa-firmware.img` to `boot-715.sh` as `FW=`.
 
 To run the SS-20 without Sun's PROM, build the patched OpenBIOS. It needs a
 `sparc-linux-gnu-` (or `sparc-elf-`) cross gcc and `toke` from
@@ -149,7 +161,7 @@ make
 ## Testing
 
 - `tests/qtest/nextstep-risc-test` (from `patches/common/03`): register-level
-  checks of eight patches, no guest needed, each failing on unpatched QEMU.
+  checks (ten tests) with no guest needed, each failing on unpatched QEMU.
   GitHub Actions runs them with QEMU's own SPARC and HPPA tests on every
   change; locally: `make check-qtest-sparc check-qtest-hppa` (QEMU's SPARC
   tests need the patched OpenBIOS in place of
@@ -170,35 +182,49 @@ You need your own copies of:
 - for the SS-10, a SPARCstation 10 OpenBoot PROM image (tested: 2.25),
 - for the SS-4, a SPARCstation 4 OpenBoot PROM image (tested: 2.20).
 
-None of these is included, except as source for OpenBIOS.
+None of these is included (the downloads do include the patched OpenBIOS).
+
+The scripts change into `scripts/` and keep their logs, NVRAM files and
+default disks there, so give every path (`QEMU=`, `ISO=`, `DISK=`, `ROM=`,
+`FW=`) in full. In a [download](#downloads) leave out `QEMU=`, `FW=` and
+`OPENBIOS=`: the scripts use the bundled ones. Create the disks first:
+
+```sh
+B=$PWD/qemu-11.1.4/build      # the folder with the programs you built
+$B/qemu-img create -f raw /path/to/ns33-hppa.img 2G
+$B/qemu-img create -f raw /path/to/ns33-sparc.img 2G
+export ISO=/path/to/NeXTSTEP-3.3-RISC.iso
+```
 
 ```sh
 # HP 715: first boot from CD to install, then from disk
-QEMU=build/qemu-system-hppa ISO=/path/to/NeXTSTEP-3.3-RISC.iso FW=/path/to/hppa-firmware.img \
-  scripts/boot-715.sh cd
+QEMU=$B/qemu-system-hppa DISK=/path/to/ns33-hppa.img FW=/path/to/hppa-firmware.img scripts/boot-715.sh cd
+QEMU=$B/qemu-system-hppa DISK=/path/to/ns33-hppa.img FW=/path/to/hppa-firmware.img scripts/boot-715.sh disk
 # HP 715, trying changes on a qcow2 overlay so the raw disk stays as it is
-qemu-img create -f qcow2 -b "$PWD/ns33-hppa.img" -F raw try.qcow2
-QEMU=build/qemu-system-hppa DISK=try.qcow2 DISKFMT=qcow2 scripts/boot-715.sh disk
+$B/qemu-img create -f qcow2 -b /path/to/ns33-hppa.img -F raw /path/to/try.qcow2
+QEMU=$B/qemu-system-hppa DISK=/path/to/try.qcow2 DISKFMT=qcow2 FW=/path/to/hppa-firmware.img \
+  scripts/boot-715.sh disk
+
+# The Sun machines; on Linux use DISP=gtk
+export QEMU=$B/qemu-system-sparc DISK=/path/to/ns33-sparc.img VGA=tcx GFX=1024x768x24 DISP=cocoa
 # SS-20
-QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso ROM=/path/to/ss20_v2.25_rom \
-  VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh   # or GFX=1152x900x24
-# SS-5, booting the SS-20's NEXTSTEP disk (MEM=256 is the SS-5 maximum)
-QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso ROM=/path/to/ss5.bin MACH=SS-5 \
-  MEM=256 NVRAM=ss5-nvram.bin VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
+ROM=/path/to/ss20_v2.25_rom scripts/boot-ss20.sh   # or with GFX=1152x900x24
+# SS-5, booting the SS-20's NEXTSTEP disk (the SS-5 and SS-4 take at most MEM=256)
+ROM=/path/to/ss5.bin MACH=SS-5 MEM=256 NVRAM=ss5-nvram.bin scripts/boot-ss20.sh
 # SS-10, booting the SS-20's NEXTSTEP disk
-QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso ROM=/path/to/ss10_v2.25.rom MACH=SS-10 \
-  NVRAM=ss10-nvram.bin VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
+ROM=/path/to/ss10_v2.25.rom MACH=SS-10 NVRAM=ss10-nvram.bin scripts/boot-ss20.sh
 # SS-4, booting the SS-20's NEXTSTEP disk
-QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso ROM=/path/to/ss4.bin MACH=SS-4 \
-  MEM=128 NVRAM=ss4-nvram.bin VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
+ROM=/path/to/ss4.bin MACH=SS-4 MEM=128 NVRAM=ss4-nvram.bin scripts/boot-ss20.sh
 # SS-20 with OpenBIOS instead of Sun's PROM
-QEMU=build/qemu-system-sparc ISO=/path/to/NeXTSTEP-3.3-RISC.iso \
-  OPENBIOS=/path/to/openbios-builtin.elf VGA=tcx GFX=1024x768x24 DISP=cocoa scripts/boot-ss20.sh
+OPENBIOS=/path/to/openbios-builtin.elf scripts/boot-ss20.sh
 ```
 
-Both scripts use CoreAudio (and the HP 715 a Cocoa window) on macOS, and
-PulseAudio (which PipeWire also serves) and GTK on Linux; set `AUDIO=` (e.g.
-`alsa`, `sdl` or `none`) or `DISP=` to change that. On Linux they need `zsh`.
+Both scripts use CoreAudio on macOS and PulseAudio (which PipeWire also
+serves) on Linux; `AUDIO=` changes that (e.g. `alsa` or `none`). The HP 715
+script opens a Cocoa or GTK window by itself; the Sun script shows nothing
+unless `VGA=` and `DISP=` are set. On Linux they need `zsh`. On Windows, use
+`boot-715.ps1` and `boot-ss20.ps1`, which take the same settings as
+environment variables (see [docs/bundle.md](docs/bundle.md)).
 
 Tips:
 
@@ -275,8 +301,8 @@ Tips:
   /usr/demo/SOUND/sounds/*.au > /dev/audio`).
 
   ```sh
-  QEMU=build/qemu-system-sparc ROM=/path/to/ss20_v2.25_rom ISO=/path/to/solaris_2.1_sparc.iso \
-    DISK=sol21.qcow2 DISKFMT=qcow2 NVRAM=sol21-nvram.bin VGA=cg3 DISP=cocoa \
+  QEMU=$B/qemu-system-sparc ROM=/path/to/ss20_v2.25_rom ISO=/path/to/solaris_2.1_sparc.iso \
+    DISK=/path/to/sol21.qcow2 DISKFMT=qcow2 NVRAM=sol21-nvram.bin VGA=cg3 DISP=cocoa \
     QEMU_ESP_IRQ_DELAY_US=0 scripts/boot-ss20.sh -cpu "TI SuperSparc 51" \
     -global scsi-cd.physical_block_size=512 \
     -global scsi-cd.quirk_mode_page_vendor_specific_apple=on \
@@ -334,7 +360,7 @@ Tips:
   After `reset`, `cd /iommu/sbus/SUNW,tcx` and `.attributes` should show
   `intr 0000003d` and `interrupts 00000007`. (`setenv nvramrc …` on one line
   gets cut short over the serial console; use `nvedit`.)
-- **SS-20 helpers:** `boot-ss20.sh` exposes the serial console and the QEMU
+- **Console and monitor files (macOS, Linux):** `boot-ss20.sh` exposes the serial console and the QEMU
   monitor as plain files through `conbridge.py`: append to `cmd.txt` or
   `mon.txt`, and read `console.log` or `monitor.log`.
 - **Typing:** `kbd.py 'text\r'` (SS-20) and `kbd715.py` (HP 715) type on the
@@ -391,10 +417,15 @@ Several SS-20 fixes come from Jade Nekotenshi's
 which targets OPENSTEP on the SS-5, SS-10 and SS-20: the DBRI `intr`
 encoding and unclaimed-interrupt timeout (commit e7e656e1), persistent NVRAM
 (47fe7611), MODE SENSE page 0 (e571d28a) and sub-millisecond timers
-(c1f13843), and TCX 1152×900 (23d30369). Their branch also has the unpadded LANCE loopback fix (c87a6f5a2e); patch `sparc/11` was written independently and matches it. The TCX overlapping-blit fix is
-ostrich's patch 0024, `sparc/13` (microSPARC II PTE bits) is their 0025, and the first two OpenBIOS patches are ostrich's
-0001 and 0002. For NEXTSTEP and OPENSTEP on
-Intel, SPARCstation 5 and HP 715, see also
+(c1f13843), and TCX 1152×900 (23d30369). Their branch also has the unpadded
+LANCE loopback fix (c87a6f5a2e); patch `sparc/11` was written independently
+and matches it.
+
+From ostrich's openstep-qemu: the TCX overlapping-blit fix (their patch 0024,
+in `sparc/06`), the microSPARC II PTE bits (0025, `sparc/13`), the HP
+recovery counter (0030, the basis of `hppa/12`) and the first two OpenBIOS
+patches (0001 and 0002). For NEXTSTEP and OPENSTEP on Intel, SPARCstation 5
+and HP 715, see also
 [ostrich/openstep-qemu](https://github.com/ostrich/openstep-qemu).
 
 ## About these patches

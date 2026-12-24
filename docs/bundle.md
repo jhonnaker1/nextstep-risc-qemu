@@ -3,10 +3,11 @@
 QEMU 11.1.4 with the patches from
 [nextstep-risc-qemu](https://github.com/jhonnaker1/nextstep-risc-qemu), built
 for macOS on Apple silicon (`-macos-arm64`), Linux on x86-64
-(`-linux-x86_64`) or Windows on x86-64 (`-windows-x86_64`, a `.zip`). It runs NeXTSTEP 3.3 RISC and OPENSTEP 4.2 on an
-emulated HP 715 (PA-RISC) and Sun SPARCstation 20, 10, 5 and 4, plus SunOS
-4.1.4 and Solaris 2.1 to 9 on the SPARCstation 20. The repository's README
-has the full notes.
+(`-linux-x86_64`) or Windows on x86-64 (`-windows-x86_64`, a `.zip`). It runs
+NEXTSTEP 3.3 RISC on an emulated HP 715 (PA-RISC), NEXTSTEP 3.3 RISC and
+OPENSTEP 4.2 on a Sun SPARCstation 20, 10, 5 and 4, and SunOS 4.1.4 and most
+Solaris releases from 2.1 to 9 on the SPARCstation 20. The repository's README
+has the full notes and the tested versions.
 
 | Folder | Contents |
 | --- | --- |
@@ -37,21 +38,25 @@ glib; `lib/` has the rest. The scripts need `zsh` and `python3`:
 sudo apt install zsh libgtk-3-0 libpulse0    # Debian/Ubuntu, if not there yet
 ```
 
-The scripts open a GTK window and use PulseAudio by default; `AUDIO=alsa` or
-`AUDIO=none` changes the sound, and `DISP=` the display.
+The scripts use PulseAudio by default; `AUDIO=alsa` or `AUDIO=none` changes
+that. The HP 715 opens a GTK window by itself; the SPARCstations need
+`DISP=gtk`, as below.
 
 **Windows:** 64-bit Windows 10 or 11. Unzip it anywhere; nothing needs
 installing. The window uses SDL and the sound DirectSound (`$env:AUDIO =
 'none'` for silence). The PowerShell scripts take the same settings as the
-macOS/Linux ones, as environment variables:
+macOS/Linux ones, as environment variables. Install each system from its CD
+first, onto a new disk (the sections below have the details):
 
 ```powershell
+bin\qemu-img.exe create -f raw C:\path\to\ns33-hppa.img 2G
 $env:ISO  = 'C:\path\to\NeXTSTEP-3.3-RISC.iso'
 $env:DISK = 'C:\path\to\ns33-hppa.img'
 powershell -ExecutionPolicy Bypass -File scripts\boot-715.ps1 cd     # then: ... disk
 ```
 
 ```powershell
+bin\qemu-img.exe create -f raw C:\path\to\ns33-sparc.img 2G
 $env:ISO  = 'C:\path\to\NeXTSTEP-3.3-RISC.iso'
 $env:DISK = 'C:\path\to\ns33-sparc.img'
 $env:ROM  = 'C:\path\to\ss20_v2.25_rom'     # or leave it out for OpenBIOS
@@ -82,8 +87,9 @@ The script uses the patched firmware automatically.
 
 ## SPARCstation 20
 
-With Sun's OpenBoot 2.25 PROM (`ROM=`), or without it, using the bundled
-OpenBIOS (no `ROM=`):
+Create the disk first with `bin/qemu-img create -f raw /path/to/ns33-sparc.img 2G`.
+Then start it with Sun's OpenBoot 2.25 PROM (`ROM=`), or without `ROM=` to use
+the bundled OpenBIOS:
 
 ```sh
 ISO=/path/to/NeXTSTEP-3.3-RISC.iso DISK=/path/to/ns33-sparc.img ROM=/path/to/ss20_v2.25_rom \
@@ -93,11 +99,15 @@ ISO=/path/to/NeXTSTEP-3.3-RISC.iso DISK=/path/to/ns33-sparc.img \
 ```
 
 The SPARC script shows nothing unless `DISP=` is set (`cocoa` on macOS,
-`gtk` on Linux). It creates a 2 GB disk if `DISK=` doesn't exist. With Sun's PROM,
-at `ok` type `boot cdrom` to install; on the first boot from disk type
-`setenv boot-device disk` and `setenv diag-switch? false`. The SS-5, SS-10
-and SS-4 take `MACH=SS-5`, `MACH=SS-10` or `MACH=SS-4` with their own PROM
-and NVRAM file; Solaris and SunOS need the settings described in the
+`gtk` on Linux). With Sun's PROM, at `ok` type `boot cdrom` to install; on the
+first boot from disk type `setenv boot-device disk` and
+`setenv diag-switch? false`. With OpenBIOS it boots the disk; to install, add
+`OPENBIOS_BOOT=/iommu/sbus/espdma/esp/sd@6,0` to boot the CD, and leave it out
+again once the CD stage is done.
+
+The SS-5, SS-10 and SS-4 take `MACH=SS-5`, `MACH=SS-10` or `MACH=SS-4` with
+their own PROM (`ROM=`) and NVRAM file (`NVRAM=`). The SS-5 and SS-4 also need
+`MEM=256` or less, since the script's default is 512. Solaris and SunOS need the settings described in the
 repository's README.
 
 ## Source

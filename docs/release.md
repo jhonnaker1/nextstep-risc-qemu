@@ -2,7 +2,7 @@
 
 The downloads are built by GitHub Actions
 ([.github/workflows/build.yml](../.github/workflows/build.yml)) on every
-change to `patches/` or `scripts/`, with the steps below: Linux x86-64 on
+change to `patches/`, `scripts/` or the workflow itself, with the steps below: Linux x86-64 on
 Ubuntu 22.04, macOS arm64 on macOS 15 and Windows x86-64 on Windows Server
 2022 with MSYS2 UCRT64 (SDL window, DirectSound; the download is a `.zip`
 with PowerShell scripts). The firmware is built once, in the Linux job
@@ -10,8 +10,8 @@ with PowerShell scripts). The firmware is built once, in the Linux job
 and the other jobs use those same two files. Each archive is one of the run's
 artifacts; download them from the run's page and attach them to the release.
 
-To build the macOS download on a Mac instead, you need Homebrew (glib, pixman,
-libslirp, libpng, jpeg-turbo, zstd, ninja), plus `hppa-linux-gnu-` and
+To build the macOS download on a Mac instead, you need Homebrew (pkg-config,
+glib, pixman, libslirp, libpng, jpeg-turbo, zstd, ninja), plus `hppa-linux-gnu-` and
 `sparc-linux-gnu-` cross compilers and `toke` from fcode-utils on the `PATH`
 for the firmware.
 
@@ -57,6 +57,7 @@ for the firmware.
    ./pyvenv/bin/meson test --suite qtest-sparc --suite qtest-hppa
    ./pyvenv/bin/meson test ptimer-test
    ```
+
 6. Package and test, from this repository:
 
    ```sh
@@ -68,8 +69,9 @@ for the firmware.
    rewrites their load paths, signs everything ad hoc and refuses to package
    if a local path or the user name is inside. The smoke test unpacks the
    archive and starts the HP 715, SS-20 and SS-5 firmware from it.
-7. Boot real guests from the download: `python3 scripts/regress.py
-   my-tests.json --qemu dist/nextstep-risc-qemu-*-macos-arm64/bin` (see
+7. Unpack the macOS download and boot real guests from it: `python3
+   scripts/regress.py my-tests.json --qemu /path/to/unpacked/bin`, with a test
+   list that also names the download's firmware (see
    [regress.md](regress.md)).
 8. Make the source archive from a fresh copy, not the build tree: extract
    `qemu-11.1.4.tar.xz` again, apply every patch, add
@@ -79,5 +81,6 @@ for the firmware.
    `subprojects/dtc` git clone (with the user's git identity in its log),
    `roms/openbios/config-host.mak` and firmware build logs. Check the archive
    for your email address, home folder and user name before publishing.
-9. Publish the downloads (all three from the CI run's
-   artifacts), the source archive and their `.sha256` files as a GitHub release.
+9. Publish the downloads (all three from the same CI run's artifacts), the
+   source archive and their `.sha256` files as a GitHub release, tagged at the
+   commit they were built from.

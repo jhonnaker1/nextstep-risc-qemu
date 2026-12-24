@@ -4,10 +4,11 @@
 would type (`-v` at `boot:`, `boot disk0` at `ok`), and checks what the
 machine shows. Run it before and after changing a patch, and on a release
 download before publishing it. It needs your own media, disks and Sun PROMs,
-so it runs on your Mac, not on GitHub's servers.
+and macOS for reading the screen, so it runs on your Mac, not on GitHub's
+servers.
 
 ```sh
-python3 scripts/regress.py my-tests.json                 # every test, 3-4 at a time
+python3 scripts/regress.py my-tests.json                 # every test ("jobs" or --jobs at a time)
 python3 scripts/regress.py my-tests.json --only ss20-nextstep hp715-nextstep
 python3 scripts/regress.py my-tests.json --qemu /path/to/download/bin   # test a release
 ```
@@ -35,6 +36,8 @@ for this project, with `/path/to/` where your files go:
 
 - `qemu`: folder with `qemu-system-sparc` and `qemu-system-hppa` (your build
   folder, or a release download's `bin/`); `--qemu` overrides it.
+- `jobs`: how many tests run at once (default 3); `--jobs` overrides it.
+- `results`: the results folder; `--results` overrides it.
 - `env`: variables for every test (here the NEXTSTEP CD as `ISO`).
 - `tests`: each with
   - `name`, `script` (`boot-ss20.sh`, the default, or `boot-715.sh`),
@@ -58,5 +61,9 @@ for this project, with `/path/to/` where your files go:
 
 The last wait decides the test: the NEXTSTEP and OPENSTEP tests wait for the
 login panel's "Password", Solaris for "console login" or CDE's "user name".
-The HP 715 needs the patched SeaBIOS-hppa as `FW=`; a release download's
-script finds it by itself.
+The HP 715 needs the patched SeaBIOS-hppa as `FW=`, and the OpenBIOS tests the
+patched OpenBIOS as `OPENBIOS=`. `--qemu` changes only the programs, not these
+two: the scripts run from the results folder, where they can't find a
+download's own firmware. To test a download completely, use a copy of the list
+with `FW` and `OPENBIOS` set to its `share/qemu/hppa-firmware-nextstep.img` and
+`share/qemu/openbios-sparc32-nextstep.elf`.
