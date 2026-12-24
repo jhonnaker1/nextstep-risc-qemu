@@ -316,6 +316,16 @@ Tips:
   2.4 disks installed on an SS-5 boot on `MACH=SS-5` (OBP 2.15, 256 MB) the
   same way; on the SS-20 they can't find their devices, since Solaris records
   the machine's device paths at install time. SunOS 4.1.4 also boots on the SS-5.
+- **Router for Solaris 2.3 to 2.6:** with a static address the installer
+  doesn't set one for QEMU's user networking. Before the first reboot, with
+  the new system still mounted on `/a`, type in the installer's root shell:
+
+  ```sh
+  echo 10.0.2.2 > /a/etc/defaultrouter
+  ```
+
+  On an installed system, write `/etc/defaultrouter` as root and reboot.
+  Solaris 9 can use DHCP instead.
 - **SS-5:** use its own `NVRAM=` file; the SS-20's is rejected ("Incorrect
   configuration checksum") and reset to defaults. With the defaults,
   `diag-switch?` is true and the ROM tries a network boot first. That
