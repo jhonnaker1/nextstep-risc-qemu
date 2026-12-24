@@ -2,7 +2,8 @@
 # NeXTSTEP 3.3 RISC (SPARC) on QEMU's SPARCstation 20, with Sun OBP 2.25 or the free OpenBIOS.
 # Serial console ttya is bridged: append text to cmd.txt to type, read console.log.
 # QEMU monitor: append commands to mon.txt, read monitor.log; ./kbd.py 'text' types on the Sun keyboard.
-cd "${0:A:h}"
+HERE=${0:A:h}   # before cd: a relative $0 no longer resolves after it
+cd "$HERE"
 # Environment: QEMU=path to the patched qemu-system-sparc, ISO=NEXTSTEP 3.3 RISC CD image,
 #              ROM=SPARCstation 20 OpenBoot 2.25 PROM image, DISK=hard disk image.
 #              OPENBIOS=path to openbios-builtin.elf built with patches/openbios: use it
@@ -19,7 +20,7 @@ cd "${0:A:h}"
 #              OBP 2.20 image and an SS-5-style NVRAM.
 # In a release download (this script in scripts/, QEMU in bin/), use the bundled QEMU, and the
 # bundled patched OpenBIOS when no Sun ROM is given.
-BUNDLE=${0:A:h:h}
+BUNDLE=${HERE:h}
 [[ -z $QEMU && -x $BUNDLE/bin/qemu-system-sparc ]] && QEMU=$BUNDLE/bin/qemu-system-sparc
 [[ -z $ROM && -z $OPENBIOS && -f $BUNDLE/share/qemu/openbios-sparc32-nextstep.elf ]] &&
   OPENBIOS=$BUNDLE/share/qemu/openbios-sparc32-nextstep.elf
@@ -41,7 +42,10 @@ DISK=${DISK:-ns33-sparc.img}
 # default CD-ROM at target 2 (monitor: change cd FILE).
 CDUNIT=${CDUNIT:-6}
 # DISK may carry drive options ("disk.img,snapshot=on"): test and create only the file part
-[[ -f ${DISK%%,*} ]] || qemu-img create -f raw "${DISK%%,*}" 2G
+if [[ ! -f ${DISK%%,*} ]]; then
+  IMG=${QEMU:h}/qemu-img; [[ -x $IMG ]] || IMG=qemu-img      # next to the QEMU in use, else on PATH
+  "$IMG" create -f raw "${DISK%%,*}" 2G || { echo "can't create the disk ${DISK%%,*}" >&2; exit 1; }
+fi
 # Sun's ROM keeps its settings in a persistent NVRAM file (grown by QEMU). OpenBIOS gets
 # none: its settings come from -prom-env on each start, which a saved NVRAM would override.
 NVARGS=()
